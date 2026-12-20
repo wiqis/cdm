@@ -6,6 +6,7 @@
 
 using std::string;
 using std::string_view;
+using std::Result;
 
 public func main(argc : int, argv : **char) : int {
     unsafe {
@@ -30,8 +31,9 @@ public func main(argc : int, argv : **char) : int {
     }
 
     // Native host flags (--ui-headless, --ui-debug-port=..., --ui-width=...,
-    // --ui-height=...) are consumed by ui_host::run_titled. Detect them before
-    // parse_cli (which would reject them as unknown) and go straight to the GUI.
+    // --ui-height=...) are parsed by gui_options for ui_host::run_with. Detect
+    // them before parse_cli (which would reject them as unknown) and go straight
+    // to the GUI.
     if(has_ui_flag(argc, argv)) {
         return run_gui(argc, argv)
     }
@@ -78,6 +80,54 @@ func has_ui_flag(argc : int, argv : **char) : bool {
     }
     return false
     }
+}
+
+// Build the native host options, clamping the window to the monitor so it
+// never launches larger than the screen. GDK reports the monitor geometry in
+// device pixels here (the window size is logical), so it is divided by the
+// monitor scale; on a scale-1 display this is a no-op.
+func gui_options(argc : int, argv : **char, title : string_view) : Options {
+    var options = Options.make()
+    options.title = title
+    options.headless = false
+    options.max_frames = 0u32
+    options.width = 1200
+    options.height = 820
+    options.min_width = 320
+    options.min_height = 240
+    unsafe {
+        var count = window::raw::window_monitor_count()
+        if(count > 0) {
+            var bounds = window::raw::window_monitor_bounds(0)
+            var scale = window::raw::window_monitor_scale(0)
+            if(scale < 1.0) { scale = 1.0 }
+            var logical_w = (bounds.width as double) / scale
+            var logical_h = (bounds.height as double) / scale
+            var fit_w = logical_w - 48.0
+            var fit_h = logical_h - 96.0
+            if(fit_w < 320.0) { fit_w = 320.0 }
+            if(fit_h < 240.0) { fit_h = 240.0 }
+            if(options.width as double > fit_w) { options.width = fit_w as int }
+            if(options.height as double > fit_h) { options.height = fit_h as int }
+        }
+        // Explicit flags (tests, automation) win over the fitted default.
+        var i = 1
+        while(i < argc) {
+            var arg = string_view::make_no_len(argv[i])
+            if(arg.equals_with_len("--ui-headless", 13u)) {
+                options.headless = true
+                options.max_frames = 1u32
+            } else if(arg.starts_with(&string_view::make("--ui-debug-port="))) {
+                options.debug_port = debug_port_from_arg(arg)
+            } else if(arg.starts_with(&string_view::make("--ui-width="))) {
+                options.width = int_arg_tail(arg, 11u)
+            } else if(arg.starts_with(&string_view::make("--ui-height="))) {
+                options.height = int_arg_tail(arg, 12u)
+            } else { }
+            i = i + 1
+        }
+    }
+    return options
 }
 
 // Open the native desktop GUI.
@@ -130,7 +180,9 @@ func run_gui(argc : int, argv : **char) : int {
 
     var app = cdm::CdmUi.make(dmp, settings)
     var title = string_view::make_no_len(cdm::CDM_NAME)
-    var code = run_titled(&mut app, argc, argv, title)
+    var code = 1
+    var host_result = run_with(&mut app, gui_options(argc, argv, title))
+    if(host_result is Result.Ok) { code = 0 }
 
     cdm::shutdown(&mut dm)
     cdm::save_queue(&mut dm)

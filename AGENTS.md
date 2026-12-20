@@ -195,8 +195,9 @@ Key functions (namespace `cdm`): `DownloadManager()`, `add_task`, `add_task_ex`,
 ### Native UI (`ui` + `ui_kit`, hosted by `ui_host`)
 
 The GUI is a Chemical `Application` rendered by the native GTK host
-(`ui_host::run_titled` → `ui_native`). There is **no webview, no HTML, no CSS and no JS
-bridge**. The app talks to the download engine directly.
+(`ui_host::run_with` → `ui_native`, with the window fitted to the monitor in
+`Main.ch gui_options`). There is **no webview, no HTML, no CSS and no JS bridge**. The app
+talks to the download engine directly.
 
 - `src/ui/CdmApp.ch` defines `CdmUi` (`@direct_init`, `@make func make(dm, settings)`),
   holding `dm : *mut DownloadManager`, a `CdmSettings` copy, the queue snapshot
@@ -237,8 +238,8 @@ Blocking yt-dlp work still runs in background threads (`src/core/YtAsync.ch`) vi
 `--ui-height=`) and routes straight to `run_gui` (otherwise `parse_cli` decides GUI vs
 headless). `run_gui` loads settings → applies them to the manager → creates dirs → sets
 `progress_file_path` → `restore_queue` → `restore_progress` → `poll_auto_resume` →
-`start_pending` → `refresh_stale_yt_links` → constructs `CdmUi` → `run_titled` →
-`shutdown` → `save_queue`.
+`start_pending` → `refresh_stale_yt_links` → constructs `CdmUi` → `run_with` (options from
+`gui_options`, clamped to the monitor) → `shutdown` → `save_queue`.
 
 ### Persistence (all app-side, `$HOME/.chemicaldm/`)
 
