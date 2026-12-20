@@ -28,6 +28,7 @@ const CMD_SETTINGS_CANCEL : u32 = 22u32
 const CMD_THEME_TOGGLE : u32 = 30u32
 const CMD_SEARCH_CLEAR : u32 = 41u32
 const CMD_SORT_BASE : u32 = 50u32        // 50,51,52 = Recent / State / Progress
+const CMD_SORT_CYCLE : u32 = 53u32       // compact sort control: cycle the three modes
 const CMD_FILTER_BASE : u32 = 60u32      // 60..64 = All/Active/Done/Failed/Paused
 const CMD_CAT_BASE : u32 = 70u32         // 70 = All, 71..76 = Other..Compressed
 const CMD_TOAST_CLOSE : u32 = 80u32
@@ -591,6 +592,11 @@ public struct CdmUi {
     var toast_text : string
     var toast_tone : ToastTone
     var toast_at : double
+    // Monotonic wall clock at the last toast: the UI clock advances a fixed
+    // 16 ms per rendered frame, so on a slow (debug) build 4.5 s of animation
+    // time can take minutes and the toast animation keeps the frame loop
+    // alive the whole time. Expiry is the earlier of the two clocks.
+    var toast_wall : std::chrono::Instant
 
     var theme_dark : bool
 
@@ -671,6 +677,7 @@ public struct CdmUi {
             set_notice : string(),
             file_dialog : ui_native::GtkFileDialog.empty(), file_dialog_kind : FD_NONE,
             toast_open : false, toast_text : string(), toast_tone : ToastTone.Info, toast_at : 0.0,
+            toast_wall : std::chrono::Instant.init(),
             theme_dark : dark
         }
     }
@@ -803,6 +810,38 @@ public struct CdmUi {
         return false
     }
 
+    // Cheap fingerprint of everything the queue view draws. The Frame handler
+    // only invalidates the view when this changes, so an idle app stops
+    // requesting frames: on a slow (debug) build every frame takes longer than
+    // the 1 s poll interval, and an unconditional request_view() after each
+    // poll would otherwise keep the frame loop alive forever at 100% CPU.
+    func sig_mix(h : u64, v : i64) : u64 {
+        return (h ^ (v as u64)) * 1099511628211u64
+    }
+
+    func queue_signature(items : &vector<DownloadItem>) : u64 {
+        var h : u64 = 1469598103934665603u64
+        h = sig_mix(h, items.size() as i64)
+        var i : size_t = 0u
+        while(i < items.size()) {
+            var it = items.get_ptr(i)
+            h = sig_mix(h, unsafe(it.state) as i64)
+            h = sig_mix(h, unsafe(it.downloaded_bytes))
+            h = sig_mix(h, unsafe(it.total_bytes))
+            h = sig_mix(h, unsafe(it.speed_bytes_per_sec))
+            h = sig_mix(h, unsafe(it.retry_count) as i64)
+            h = sig_mix(h, unsafe(it.card_type) as i64)
+            h = sig_mix(h, unsafe(it.segments_json.size()) as i64)
+            h = sig_mix(h, unsafe(it.error.size()) as i64)
+            h = sig_mix(h, unsafe(it.filename.size()) as i64)
+            h = sig_mix(h, unsafe(it.url.size()) as i64)
+            h = sig_mix(h, unsafe(it.pause_requested) as i64)
+            h = sig_mix(h, unsafe(it.cancel_requested) as i64)
+            i = i + 1u
+        }
+        return h
+    }
+
     // ---- text field plumbing ----
     func sync_text(ctx : &mut UiCtx, k : Key, out : &mut string) : bool {
         var st = ctx.text_state(text_input_edit_key(k))
@@ -912,9 +951,18 @@ public struct CdmUi {
         self.toast_tone = tone
         self.toast_open = true
         self.toast_at = ctx.now_ms()
+        self.toast_wall = std::chrono::Instant.now()
         ctx.request_view()
         // Keep frames coming so the toast can expire without user input.
         ctx.request_frame()
+    }
+
+    // Expiry uses both clocks: the frame clock (deterministic tests advance it
+    // directly) and the monotonic wall clock (the real lifetime on a slow
+    // build, where the frame clock crawls at 16 ms per rendered frame).
+    public func toast_expired_now(&self, now_ms : double) : bool {
+        if(toast_expired(now_ms, self.toast_at, TOAST_MS, false)) { return true }
+        return self.toast_wall.elapsed().as_millis() >= TOAST_MS as i64
     }
 
     // ---- add dialog ----
@@ -1771,8 +1819,12 @@ public struct CdmUi {
         else if(id >= CMD_EDIT_CAT_BASE && id < CMD_EDIT_CAT_BASE + 6u32) { self.edit_category = (id - CMD_EDIT_CAT_BASE) as u8 }
         else if(id >= CMD_DUPLICATE_BASE && id < CMD_DUPLICATE_BASE + 3u32) { self.set_duplicate = (id - CMD_DUPLICATE_BASE) as u8 }
         else if(id >= CMD_SORT_BASE && id < CMD_SORT_BASE + 3u32) { self.sort_mode = (id - CMD_SORT_BASE) as u8 }
-        else if(id >= CMD_FILTER_BASE && id < CMD_FILTER_BASE + 5u32) { self.filter = (id - CMD_FILTER_BASE) as u8 }
-        else if(id >= CMD_CAT_BASE && id < CMD_CAT_BASE + 7u32) { self.category_filter = (id - CMD_CAT_BASE) as int - 1 }
+        else if(id == CMD_SORT_CYCLE) { self.sort_mode = (self.sort_mode + 1u8) % 3u8; ctx.request_view() }
+        // A state filter and a category filter are alternative views of the
+        // queue, not independent ones: selecting one clears the other so the
+        // sidebar never shows two different rows as selected.
+        else if(id >= CMD_FILTER_BASE && id < CMD_FILTER_BASE + 5u32) { self.filter = (id - CMD_FILTER_BASE) as u8; self.category_filter = -1 }
+        else if(id >= CMD_CAT_BASE && id < CMD_CAT_BASE + 7u32) { self.category_filter = (id - CMD_CAT_BASE) as int - 1; self.filter = 0u8 }
         else if(id == CMD_RESET_FILTERS) {
             self.filter = 0u8
             self.category_filter = -1
@@ -1902,19 +1954,23 @@ public impl Application for CdmUi {
                 self.last_tools_poll_ms = now
                 self.poll_tools(ctx)
             }
-            // Poll the queue at most once per second, not on every frame.
+            // Poll the queue at most once per second, not on every frame, and
+            // only invalidate the view when the snapshot actually changed.
+            // Re-requesting a view on every poll kept the frame loop alive
+            // forever on slow builds (a frame taking >1 s makes the next poll
+            // fire immediately, which requests another frame, ...).
             if(self.last_poll_ms <= 0.0 || now - self.last_poll_ms >= 1000.0) {
+                var before = self.queue_signature(&self.items)
                 self.poll()
                 self.last_poll_ms = now
-                ctx.request_view()
+                if(self.queue_signature(&self.items) != before) { ctx.request_view() }
             }
-            if(self.any_active()) { ctx.request_view() }
             if(self.yt_loading || self.yt_downloading || self.tools_downloading) { ctx.request_frame() }
             // Keep asking for frames while a toast is alive so it can expire on
             // its own; the view also hides it once past TOAST_MS even if the
             // host is idle and delivers no further frames.
             if(self.toast_open) {
-                if(now - self.toast_at >= TOAST_MS as double) { self.toast_open = false }
+                if(self.toast_expired_now(now)) { self.toast_open = false }
                 else { ctx.request_frame() }
             }
         }

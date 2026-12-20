@@ -235,53 +235,122 @@ func (app : &CdmUi) icon_action(b : &mut ViewBuilder, parent : NodeId, key : Key
 
 // Compact status pill: a dot + word on the sunken surface. The shared Badge
 // is 32 px tall and always solid-filled, which fights a 68 px table row.
-func (app : &CdmUi) state_pill(b : &mut ViewBuilder, parent : NodeId, key : Key, state : int, tid : string_view) {
+func (app : &CdmUi) state_pill(b : &mut ViewBuilder, parent : NodeId, key : Key, state : int, tid : string_view, max_w : float) {
     var label = format_state(state)
     var tone = badge_text_token(state)
-    var pill = b.row(key, Style.new().height(Dim.Px(20.0f)).padding(Insets{left:6.0f,top:0.0f,right:6.0f,bottom:0.0f}).gap(Space.XS).align_items(Align.Center).background(ColorToken.Surface).radius(Radius.XS))
+    var pill = b.row(key, Style.new().height(Dim.Px(20.0f)).max_width(max_w).padding(Insets{left:6.0f,top:0.0f,right:6.0f,bottom:0.0f}).gap(Space.XS).align_items(Align.Center).background(ColorToken.Surface).radius(Radius.XS))
     b.child(parent, pill)
     var dot = b.row(key_of("cdm_pill_dot", key.id()), Style.new().width(Dim.Px(5.0f)).height(Dim.Px(5.0f)).radius(Radius.Full).background(tone))
     b.child(pill, dot)
-    var t = b.text(key_of("cdm_pill_text", key.id()), label.to_view(), Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var t = b.text(key_of("cdm_pill_text", key.id()), label.to_view(), ellipsis(Style.new().width(Dim.Px(max_w - 21.0f)).text(TextRole.Caption).foreground(ColorToken.OnSurface)))
     b.child(pill, t)
     if(tid.size() > 0u) { b.test_id(pill, tid) }
     b.semantics(pill, kit_sem(Role.Status, label.to_view()))
 }
 
 func micro_label(b : &mut ViewBuilder, parent : NodeId, key : Key, label : string_view, width : Dim) {
-    var t = b.text(key, label, Style.new().width(width).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var t = b.text(key, label, ellipsis(Style.new().width(width).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted)))
     b.child(parent, t)
 }
 
-// Width left for the NAME column. Fixed so the text shaper gets a definite
-// width (Fill inside Fill is measured unconstrained and the ellipsis never
-// kicks in) and so the header labels line up with the rows exactly.
+// ---- responsive metrics ---------------------------------------------------
+// One place decides how the Ledger layout adapts to the window width, so the
+// header, sidebar, table header and every queue row agree on the same numbers.
+// Breakpoints:
+//   < 900   icon rail (56 px) sidebar, tighter columns, no segment dots
+//   < 1150  full sidebar, tighter columns, no segment dots
+//   >= 1150 the full Ledger layout
+public struct QueueMetrics {
+    var sidebar : float
+    var status : float
+    var size : float
+    var speed : float
+    var progress : float
+    var actions : float
+    var show_segments : bool
+    var compact_actions : bool
+    var rail : bool
+    var compact_head : bool
+}
+
+func queue_metrics(vw : float) : QueueMetrics {
+    var rail = vw < 900.0f
+    var sidebar = UI_SIDEBAR_WIDTH
+    if(rail) { sidebar = 56.0f }
+    var status = UI_COL_STATUS
+    var size = UI_COL_SIZE
+    var speed = UI_COL_SPEED
+    var progress = UI_COL_PROGRESS
+    var actions = UI_COL_ACTIONS
+    if(vw < 1150.0f) {
+        status = 96.0f
+        size = 100.0f
+        speed = 104.0f
+        progress = 112.0f
+    }
+    if(rail) {
+        status = 88.0f
+        size = 96.0f
+        speed = 96.0f
+        progress = 88.0f
+    }
+    // The row action area only collapses once the content column is actually
+    // tight: at 1100 px the full action set still fits, and the UI test
+    // contract drives those buttons directly at that width.
+    var compact_actions = (vw - sidebar) < 870.0f
+    if(compact_actions) { actions = 56.0f }
+    // Per-segment dots need ~8 px each to stay readable; below that the
+    // aggregate bar carries the information.
+    var show_segments = progress >= 100.0f
+    var compact_head = (vw - sidebar) < 800.0f
+    return QueueMetrics{sidebar:sidebar, status:status, size:size, speed:speed, progress:progress, actions:actions, show_segments:show_segments, compact_actions:compact_actions, rail:rail, compact_head:compact_head}
+}
+
+// A single-line ellipsis only engages when the text actually wraps: for NoWrap
+// the layout drops the width constraint and the glyphs run under the next
+// column. Every one-line ellipsis text goes through this helper.
+func ellipsis(s : Style) : Style {
+    return s.wrap(WrapMode.Wrap).max_lines(1u16).text_overflow(TextOverflow.Ellipsis)
+}
+
+// Width left for the NAME column. Derived from the same metrics as the table
+// header and the rows so the labels line up exactly.
 func queue_name_width(vw : float) : float {
-    var fixed = UI_TILE_SIZE + UI_COL_STATUS + UI_COL_SIZE + UI_COL_SPEED + UI_COL_PROGRESS + UI_COL_ACTIONS
-    var w = vw - UI_SIDEBAR_WIDTH - 1.0f - 32.0f - 2.0f - 24.0f - fixed - 6.0f * 10.0f
-    if(w < 120.0f) { w = 120.0f }
+    var m = queue_metrics(vw)
+    var fixed = UI_TILE_SIZE + m.status + m.size + m.speed + m.progress + m.actions
+    var w = vw - m.sidebar - 59.0f - fixed - 6.0f * 10.0f
+    if(w < 64.0f) { w = 64.0f }
     return w
 }
 
 // ---- header --------------------------------------------------------------
 func (app : &CdmUi) header_view(b : &mut ViewBuilder, parent : NodeId) {
+    var vw = b.frame_data.viewport.size.width
     var wrap = b.column(key_of("cdm_header_wrap", 150u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_HEADER_HEIGHT)))
     b.child(parent, wrap)
     var head = b.row(key_of("cdm_header", 100u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).padding(Insets{left:16.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.SurfaceRaised))
     b.child(wrap, head)
 
-    // Brand column is 200 px so its right edge lines up with the sidebar edge
-    // (16 px header padding + 200 = 216 px sidebar).
-    var brand = b.row(key_of("cdm_brand", 151u64), Style.new().width(Dim.Px(200.0f)).height(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
+    // Brand column is 200 px at full width so its right edge lines up with the
+    // sidebar edge (16 px header padding + 200 = 216 px sidebar). On a narrow
+    // window the wordmark is dropped so the search field and the action group
+    // keep their room instead of pushing Settings off-screen.
+    var compact = vw < 1000.0f
+    var brand_w = 200.0f
+    if(compact) { brand_w = 24.0f }
+    var brand = b.row(key_of("cdm_brand", 151u64), Style.new().width(Dim.Px(brand_w)).height(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
     b.child(head, brand)
     var mark = b.row(key_of("cdm_brand_mark", 152u64), Style.new().width(Dim.Px(24.0f)).height(Dim.Px(24.0f)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.Primary).radius(Radius.SM))
     b.child(brand, mark)
     var mi = icon(b, key_of("cdm_brand_icon", 153u64), IconProps.make(cdm_icon(string_view::make("download")), "ChemicalDM", Space.SM, ColorToken.OnPrimary))
     b.child(mark, mi)
-    var bn = b.text(key_of("cdm_brand_name", 154u64), "ChemicalDM", Style.new().text(TextRole.Label).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface).max_lines(1u16))
-    b.child(brand, bn)
+    if(!compact) {
+        var bn = b.text(key_of("cdm_brand_name", 154u64), "ChemicalDM", Style.new().text(TextRole.Label).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface).max_lines(1u16))
+        b.child(brand, bn)
+    }
 
-    var swrap = b.row(key_of("cdm_search_wrap", 155u64), Style.new().width(Dim.Px(320.0f)).align_items(Align.Center))
+    // Search shrinks before anything else: 320 px preferred, 160 px floor.
+    var swrap = b.row(key_of("cdm_search_wrap", 155u64), Style.new().width(Dim.Px(320.0f)).min_width(160.0f).max_width(320.0f).shrink(1.0f).align_items(Align.Center))
     b.child(head, swrap)
     // Empty label/hint keeps the field to one compact row; the placeholder is
     // the accessible name (SearchBox) and the clear affordance stays.
@@ -297,21 +366,35 @@ func (app : &CdmUi) header_view(b : &mut ViewBuilder, parent : NodeId) {
     b.child(actions, vdiv)
     var _yt = app.icon_action(b, actions, key_of("cdm_header_yt_btn", KEY_NS_STATIC + 20u64), CommandId.make(CMD_YT_INFO), string_view::make("play"), string_view::make("YouTube download"), string_view::make("cdm_header_youtube"), 28.0f)
     var _tl = app.icon_action(b, actions, key_of("cdm_header_tools_btn", KEY_NS_STATIC + 21u64), CommandId.make(CMD_TOOLS_INFO), string_view::make("download"), string_view::make("Tools"), string_view::make("cdm_header_tools"), 28.0f)
-    var theme_label : string_view = "Dark"
-    if(app.theme_dark) { theme_label = "Light" }
-    var theme_btn = button(b, key_of("cdm_header_theme", KEY_NS_STATIC + 5u64), ButtonProps.make(theme_label, CommandId.make(CMD_THEME_TOGGLE), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_header_theme"))
-    b.child(actions, theme_btn)
+    app.theme_action(b, actions)
     var _st = app.icon_action(b, actions, key_of("cdm_header_settings_btn", KEY_NS_STATIC + 22u64), CommandId.make(CMD_SETTINGS_OPEN), string_view::make("settings"), string_view::make("Settings"), string_view::make("cdm_header_settings"), 28.0f)
 
     var line = b.row(key_of("cdm_header_line", 157u64), Style.new().width(Dim.Fill()).height(Dim.Px(1.0f)).background(ColorToken.Border))
     b.child(wrap, line)
 }
 
+// Theme toggle sized like its 28 px icon neighbours instead of a tall text
+// button. The icon set has no sun/moon glyph, so the current target theme is
+// the label ("Dark" while light, "Light" while dark) at the same height.
+func (app : &CdmUi) theme_action(b : &mut ViewBuilder, parent : NodeId) {
+    var theme_label : string_view = "Dark"
+    if(app.theme_dark) { theme_label = "Light" }
+    var n = b.row(key_of("cdm_header_theme", KEY_NS_STATIC + 5u64), Style.new().height(Dim.Px(28.0f)).padding(Insets{left:6.0f,top:0.0f,right:6.0f,bottom:0.0f}).align_items(Align.Center).justify(Justify.Center).radius(Radius.SM))
+    b.child(parent, n)
+    var t = b.text(key_of("cdm_header_theme_text", KEY_NS_STATIC + 6u64), theme_label, Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
+    b.child(n, t)
+    b.focusable(n, 0i32)
+    b.command(n, CommandId.make(CMD_THEME_TOGGLE))
+    b.test_id(n, "cdm_header_theme")
+    b.state_style(n, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
+    b.semantics(n, control_sem(Role.Button, "Toggle theme", false, false, false))
+}
+
 // ---- sidebar -------------------------------------------------------------
 // One nav row: icon, label, right-aligned tabular count. Kept local (instead
 // of ui_kit's sidebar) because that component only wraps its section list in a
 // ScrollView at scale > 1; this list always lives in a vertical scroll.
-func (app : &CdmUi) side_row(b : &mut ViewBuilder, parent : NodeId, idx : u64, label : string_view, badge_text : string_view, active : bool, cmd : CommandId, tid : string_view, icon_name : string_view) {
+func (app : &CdmUi) side_row(b : &mut ViewBuilder, parent : NodeId, idx : u64, label : string_view, badge_text : string_view, active : bool, cmd : CommandId, tid : string_view, icon_name : string_view, rail : bool) {
     var bg = ColorToken.Transparent
     var fg = ColorToken.OnSurfaceMuted
     var icon_fg = ColorToken.OnSurfaceMuted
@@ -322,16 +405,23 @@ func (app : &CdmUi) side_row(b : &mut ViewBuilder, parent : NodeId, idx : u64, l
         icon_fg = ColorToken.Primary
         count_fg = ColorToken.OnSurface
     }
-    var row = b.row(key_of("cdm_side_row", KEY_NS_SIDEBAR + idx), Style.new().width(Dim.Fill()).height(Dim.Px(28.0f)).padding(Insets{left:8.0f,top:0.0f,right:8.0f,bottom:0.0f}).gap(Space.SM).align_items(Align.Center).background(bg).radius(Radius.SM))
+    var rs = Style.new().width(Dim.Fill()).height(Dim.Px(28.0f)).gap(Space.SM).align_items(Align.Center).background(bg).radius(Radius.SM)
+    if(rail) { rs = rs.justify(Justify.Center) }
+    else { rs = rs.padding(Insets{left:8.0f,top:0.0f,right:8.0f,bottom:0.0f}) }
+    var row = b.row(key_of("cdm_side_row", KEY_NS_SIDEBAR + idx), rs)
     b.child(parent, row)
-    var ic = b.icon(key_of("cdm_side_icon", KEY_NS_SIDEBAR + idx), cdm_icon(icon_name), Style.new().width(Dim.Px(14.0f)).height(Dim.Px(14.0f)).foreground(icon_fg))
+    var icon_px = 14.0f
+    if(rail) { icon_px = 16.0f }
+    var ic = b.icon(key_of("cdm_side_icon", KEY_NS_SIDEBAR + idx), cdm_icon(icon_name), Style.new().width(Dim.Px(icon_px)).height(Dim.Px(icon_px)).foreground(icon_fg))
     b.child(row, ic)
     b.semantics(ic, kit_sem(Role.Image, label))
-    var l = b.text(key_of("cdm_side_label", KEY_NS_SIDEBAR + idx), label, Style.new().height(Dim.Px(18.0f)).width(Dim.Fill()).max_lines(1u16).text(TextRole.Caption).foreground(fg).text_overflow(TextOverflow.Ellipsis))
-    b.child(row, l)
-    if(badge_text.size() > 0u) {
-        var bd = b.text(key_of("cdm_side_badge", KEY_NS_SIDEBAR + idx), badge_text, Style.new().height(Dim.Px(16.0f)).text(TextRole.Caption).foreground(count_fg))
-        b.child(row, bd)
+    if(!rail) {
+        var l = b.text(key_of("cdm_side_label", KEY_NS_SIDEBAR + idx), label, ellipsis(Style.new().height(Dim.Px(18.0f)).width(Dim.Fill()).text(TextRole.Caption).foreground(fg)))
+        b.child(row, l)
+        if(badge_text.size() > 0u) {
+            var bd = b.text(key_of("cdm_side_badge", KEY_NS_SIDEBAR + idx), badge_text, Style.new().height(Dim.Px(16.0f)).text(TextRole.Caption).foreground(count_fg))
+            b.child(row, bd)
+        }
     }
     b.focusable(row, 0i32)
     if(cmd.is_valid()) { b.command(row, cmd) }
@@ -339,7 +429,8 @@ func (app : &CdmUi) side_row(b : &mut ViewBuilder, parent : NodeId, idx : u64, l
     b.semantics(row, control_sem(Role.ListItem, label, false, false, active))
 }
 
-func (app : &CdmUi) side_heading(b : &mut ViewBuilder, parent : NodeId, idx : u64, title : string_view) {
+func (app : &CdmUi) side_heading(b : &mut ViewBuilder, parent : NodeId, idx : u64, title : string_view, rail : bool) {
+    if(rail) { return }
     var h = b.text(key_of("cdm_side_heading", KEY_NS_SIDEBAR + idx), title, Style.new().height(Dim.Px(16.0f)).padding(Insets{left:8.0f,top:0.0f,right:8.0f,bottom:0.0f}).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted))
     b.child(parent, h)
 }
@@ -349,7 +440,7 @@ func (app : &CdmUi) side_heading(b : &mut ViewBuilder, parent : NodeId, idx : u6
 func (app : &CdmUi) mini_switch(b : &mut ViewBuilder, parent : NodeId, key : Key, label : string_view, cmd : CommandId, checked : bool) {
     var row = b.row(key, Style.new().width(Dim.Fill()).height(Dim.Px(24.0f)).gap(Space.XS).align_items(Align.Center))
     b.child(parent, row)
-    var t = b.text(key_of("switch_label", key.id()), label, Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var t = b.text(key_of("switch_label", key.id()), label, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted)))
     b.child(row, t)
     var track_bg = ColorToken.BorderStrong
     if(checked) { track_bg = ColorToken.Primary }
@@ -367,6 +458,13 @@ func (app : &CdmUi) mini_switch(b : &mut ViewBuilder, parent : NodeId, key : Key
 }
 
 func (app : &CdmUi) sidebar_view(b : &mut ViewBuilder, parent : NodeId, items : &vector<DownloadItem>) {
+    var vw = b.frame_data.viewport.size.width
+    var m = queue_metrics(vw)
+    var rail = m.rail
+    // A state filter and a category filter are alternative views: a category
+    // selection suppresses the state highlights (and vice versa) so the
+    // sidebar never shows two unrelated rows as selected at once.
+    var cat_mode = app.category_filter >= 0
     var c_all = 0u32
     var c_active = 0u32
     var c_done = 0u32
@@ -397,7 +495,7 @@ func (app : &CdmUi) sidebar_view(b : &mut ViewBuilder, parent : NodeId, items : 
     var k : u32 = 0u32
     while(k < 6u32) { s_cat.push(u32_to_string(cc.at(k as size_t))); k = k + 1u32 }
 
-    var side = b.column(key_of("cdm_sidebar", 104u64), Style.new().width(Dim.Px(UI_SIDEBAR_WIDTH)).height(Dim.Fill()).background(ColorToken.SurfaceRaised).padding(Insets{left:8.0f,top:10.0f,right:8.0f,bottom:8.0f}).gap(Space.XXS))
+    var side = b.column(key_of("cdm_sidebar", 104u64), Style.new().width(Dim.Px(m.sidebar)).height(Dim.Fill()).background(ColorToken.SurfaceRaised).padding(Insets{left:8.0f,top:10.0f,right:8.0f,bottom:8.0f}).gap(Space.XXS))
     b.test_id(side, "cdm_sidebar")
     b.semantics(side, kit_sem(Role.Navigation, "Sidebar"))
     b.child(parent, side)
@@ -407,21 +505,25 @@ func (app : &CdmUi) sidebar_view(b : &mut ViewBuilder, parent : NodeId, items : 
     var content = b.column(key_of("cdm_sidebar_content", KEY_NS_SIDEBAR + 2u64), Style.new().width(Dim.Fill()).gap(Space.XXS))
     b.child(sc, content)
 
-    app.side_heading(b, content, 10u64, "DOWNLOADS")
-    app.side_row(b, content, 11u64, "All downloads", s_all.to_view(), app.filter == 0u8, CommandId.make(CMD_FILTER_BASE), "cdm_nav_all", string_view::make("download"))
-    app.side_row(b, content, 12u64, "Active", s_active.to_view(), app.filter == 1u8, CommandId.make(CMD_FILTER_BASE + 1u32), "cdm_nav_active", string_view::make("play"))
-    app.side_row(b, content, 13u64, "Completed", s_done.to_view(), app.filter == 2u8, CommandId.make(CMD_FILTER_BASE + 2u32), "cdm_nav_done", string_view::make("check"))
-    app.side_row(b, content, 14u64, "Failed", s_failed.to_view(), app.filter == 3u8, CommandId.make(CMD_FILTER_BASE + 3u32), "cdm_nav_failed", string_view::make("x"))
-    app.side_row(b, content, 15u64, "Paused", s_paused.to_view(), app.filter == 4u8, CommandId.make(CMD_FILTER_BASE + 4u32), "cdm_nav_paused", string_view::make("pause"))
+    app.side_heading(b, content, 10u64, "DOWNLOADS", rail)
+    app.side_row(b, content, 11u64, "All downloads", s_all.to_view(), !cat_mode && app.filter == 0u8, CommandId.make(CMD_FILTER_BASE), "cdm_nav_all", string_view::make("download"), rail)
+    app.side_row(b, content, 12u64, "Active", s_active.to_view(), !cat_mode && app.filter == 1u8, CommandId.make(CMD_FILTER_BASE + 1u32), "cdm_nav_active", string_view::make("play"), rail)
+    app.side_row(b, content, 13u64, "Completed", s_done.to_view(), !cat_mode && app.filter == 2u8, CommandId.make(CMD_FILTER_BASE + 2u32), "cdm_nav_done", string_view::make("check"), rail)
+    app.side_row(b, content, 14u64, "Failed", s_failed.to_view(), !cat_mode && app.filter == 3u8, CommandId.make(CMD_FILTER_BASE + 3u32), "cdm_nav_failed", string_view::make("x"), rail)
+    app.side_row(b, content, 15u64, "Paused", s_paused.to_view(), !cat_mode && app.filter == 4u8, CommandId.make(CMD_FILTER_BASE + 4u32), "cdm_nav_paused", string_view::make("pause"), rail)
 
-    app.side_heading(b, content, 20u64, "CATEGORIES")
-    app.side_row(b, content, 21u64, "All files", s_all.to_view(), app.category_filter == -1, CommandId.make(CMD_CAT_BASE), "cdm_cat_all", string_view::make("file"))
-    app.side_row(b, content, 22u64, "Other", unsafe { s_cat.get_ptr(0u).to_view() }, app.category_filter == 0, CommandId.make(CMD_CAT_BASE + 1u32), "cdm_cat_other", string_view::make("file"))
-    app.side_row(b, content, 23u64, "Documents", unsafe { s_cat.get_ptr(1u).to_view() }, app.category_filter == 1, CommandId.make(CMD_CAT_BASE + 2u32), "cdm_cat_documents", string_view::make("file"))
-    app.side_row(b, content, 24u64, "Programs", unsafe { s_cat.get_ptr(2u).to_view() }, app.category_filter == 2, CommandId.make(CMD_CAT_BASE + 3u32), "cdm_cat_programs", string_view::make("download"))
-    app.side_row(b, content, 25u64, "Video", unsafe { s_cat.get_ptr(3u).to_view() }, app.category_filter == 3, CommandId.make(CMD_CAT_BASE + 4u32), "cdm_cat_video", string_view::make("play"))
-    app.side_row(b, content, 26u64, "Music", unsafe { s_cat.get_ptr(4u).to_view() }, app.category_filter == 4, CommandId.make(CMD_CAT_BASE + 5u32), "cdm_cat_music", string_view::make("volume"))
-    app.side_row(b, content, 27u64, "Compressed", unsafe { s_cat.get_ptr(5u).to_view() }, app.category_filter == 5, CommandId.make(CMD_CAT_BASE + 6u32), "cdm_cat_compressed", string_view::make("folder"))
+    app.side_heading(b, content, 20u64, "CATEGORIES", rail)
+    app.side_row(b, content, 21u64, "All files", s_all.to_view(), false, CommandId.make(CMD_CAT_BASE), "cdm_cat_all", string_view::make("file"), rail)
+    app.side_row(b, content, 22u64, "Other", unsafe { s_cat.get_ptr(0u).to_view() }, app.category_filter == 0, CommandId.make(CMD_CAT_BASE + 1u32), "cdm_cat_other", string_view::make("file"), rail)
+    app.side_row(b, content, 23u64, "Documents", unsafe { s_cat.get_ptr(1u).to_view() }, app.category_filter == 1, CommandId.make(CMD_CAT_BASE + 2u32), "cdm_cat_documents", string_view::make("file"), rail)
+    app.side_row(b, content, 24u64, "Programs", unsafe { s_cat.get_ptr(2u).to_view() }, app.category_filter == 2, CommandId.make(CMD_CAT_BASE + 3u32), "cdm_cat_programs", string_view::make("download"), rail)
+    app.side_row(b, content, 25u64, "Video", unsafe { s_cat.get_ptr(3u).to_view() }, app.category_filter == 3, CommandId.make(CMD_CAT_BASE + 4u32), "cdm_cat_video", string_view::make("play"), rail)
+    app.side_row(b, content, 26u64, "Music", unsafe { s_cat.get_ptr(4u).to_view() }, app.category_filter == 4, CommandId.make(CMD_CAT_BASE + 5u32), "cdm_cat_music", string_view::make("volume"), rail)
+    app.side_row(b, content, 27u64, "Compressed", unsafe { s_cat.get_ptr(5u).to_view() }, app.category_filter == 5, CommandId.make(CMD_CAT_BASE + 6u32), "cdm_cat_compressed", string_view::make("folder"), rail)
+
+    // The icon rail has no room for the footer stack; the Settings dialog
+    // exposes the scheduler and the storage details in full.
+    if(rail) { return }
 
     // Foot: scheduler, download folder + free space, version.
     var foot = b.column(key_of("cdm_side_foot", 158u64), Style.new().width(Dim.Fill()).gap(Space.SM).padding(Insets{left:0.0f,top:8.0f,right:0.0f,bottom:0.0f}))
@@ -443,7 +545,7 @@ func (app : &CdmUi) sidebar_view(b : &mut ViewBuilder, parent : NodeId, items : 
     }
     var srow = b.row(key_of("cdm_storage_head", 162u64), Style.new().width(Dim.Fill()).gap(Space.XS).align_items(Align.Center))
     b.child(storage, srow)
-    var slabel = b.text(key_of("cdm_storage_label", 163u64), "Downloads folder", Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var slabel = b.text(key_of("cdm_storage_label", 163u64), "Downloads folder", ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted)))
     b.child(srow, slabel)
     if(free_text.size() > 0u) {
         var sfree = b.text(key_of("cdm_storage_free", 164u64), free_text.to_view(), Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
@@ -461,7 +563,7 @@ func (app : &CdmUi) sidebar_view(b : &mut ViewBuilder, parent : NodeId, items : 
     var fic = b.icon(key_of("cdm_storage_path_icon", 168u64), cdm_icon(string_view::make("folder")), Style.new().width(Dim.Px(12.0f)).height(Dim.Px(12.0f)).foreground(ColorToken.OnSurfaceMuted))
     b.child(prow, fic)
     b.semantics(fic, kit_sem(Role.Image, string_view::make("Download folder")))
-    var ptext = b.text(key_of("cdm_storage_path", 169u64), app.settings.download_dir.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var ptext = b.text(key_of("cdm_storage_path", 169u64), app.settings.download_dir.to_view(), ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted)))
     b.child(prow, ptext)
 
     var ver = string::make("ChemicalDM v")
@@ -472,19 +574,41 @@ func (app : &CdmUi) sidebar_view(b : &mut ViewBuilder, parent : NodeId, items : 
 }
 
 // ---- content head --------------------------------------------------------
+func state_title_word(filter : u8) : string_view {
+    if(filter == 1u8) { return string_view::make("Active") }
+    if(filter == 2u8) { return string_view::make("Completed") }
+    if(filter == 3u8) { return string_view::make("Failed") }
+    if(filter == 4u8) { return string_view::make("Paused") }
+    return string_view::make("All")
+}
+
+// The page title reflects every active facet, so an empty view under a
+// category filter says which category it is empty for instead of claiming
+// that nothing has ever been downloaded.
 func (app : &CdmUi) content_title() : string {
-    if(app.filter == 1u8) { return string::make("Active downloads") }
-    if(app.filter == 2u8) { return string::make("Completed downloads") }
-    if(app.filter == 3u8) { return string::make("Failed downloads") }
-    if(app.filter == 4u8) { return string::make("Paused downloads") }
-    return string::make("All downloads")
+    var t = string()
+    if(app.category_filter >= 0) {
+        var cn = format_category(app.category_filter)
+        if(app.filter != 0u8) {
+            t.append_view(state_title_word(app.filter))
+            t.append_view(" in ")
+        }
+        t.append_string(&cn)
+        t.append_view(" downloads")
+        return t
+    }
+    t.append_view(state_title_word(app.filter))
+    t.append_view(" downloads")
+    return t
 }
 
 func (app : &CdmUi) content_head_view(b : &mut ViewBuilder, parent : NodeId, order : &vector<u32>) {
+    var vw = b.frame_data.viewport.size.width
+    var m = queue_metrics(vw)
     var head = b.row(key_of("cdm_content_head", 171u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_CONTENT_HEAD_HEIGHT)).padding(Insets{left:16.0f,top:0.0f,right:16.0f,bottom:0.0f}).gap(Space.SM).align_items(Align.Center))
     b.child(parent, head)
     var title_s = app.content_title()
-    var title = b.text(key_of("cdm_content_title", 172u64), title_s.to_view(), Style.new().text(TextRole.H4).foreground(ColorToken.OnSurface).max_lines(1u16))
+    var title = b.text(key_of("cdm_content_title", 172u64), title_s.to_view(), ellipsis(Style.new().max_width(260.0f).text(TextRole.H4).foreground(ColorToken.OnSurface)))
     var hs = kit_sem(Role.Heading, title_s.to_view())
     hs.level = 1u8
     b.semantics(title, hs)
@@ -504,9 +628,17 @@ func (app : &CdmUi) content_head_view(b : &mut ViewBuilder, parent : NodeId, ord
     b.child(head, seg)
     var sopts = vector<string_view>()
     sopts.push("Newest"); sopts.push("State"); sopts.push("Progress")
-    var sseg = segmented_control(b, key_of("cdm_head_sort", 177u64), SegmentedControlProps.make(sopts.as_span(), app.sort_mode as u32, CommandId.make(CMD_SORT_BASE), false, "cdm_head_sort"))
-    b.child(head, sseg)
-    var _clear = app.icon_action(b, head, key_of("cdm_head_clear", KEY_NS_STATIC + 23u64), CommandId.make(CMD_CLEAR_FINISHED), string_view::make("trash"), string_view::make("Clear finished"), string_view::make("cdm_clear_finished"), 28.0f)
+    if(m.compact_head) {
+        // Narrow: one compact button that cycles the sort mode, and the bulk
+        // Clear finished action moves to the queue footer.
+        var sort_label = sopts.at(app.sort_mode as size_t)
+        var sort_btn = button(b, key_of("cdm_head_sort_compact", 177u64), ButtonProps.make(sort_label, CommandId.make(CMD_SORT_CYCLE), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_head_sort"))
+        b.child(head, sort_btn)
+    } else {
+        var sseg = segmented_control(b, key_of("cdm_head_sort", 177u64), SegmentedControlProps.make(sopts.as_span(), app.sort_mode as u32, CommandId.make(CMD_SORT_BASE), false, "cdm_head_sort"))
+        b.child(head, sseg)
+        var _clear = app.icon_action(b, head, key_of("cdm_head_clear", KEY_NS_STATIC + 23u64), CommandId.make(CMD_CLEAR_FINISHED), string_view::make("trash"), string_view::make("Clear finished"), string_view::make("cdm_clear_finished"), 28.0f)
+    }
 }
 
 // ---- queue ---------------------------------------------------------------
@@ -563,8 +695,10 @@ func thin_segment_bar(b : &mut ViewBuilder, parent : NodeId, key : Key, seg : &S
 
 // Progress cell: aggregate bar + percent, plus one slim bar per engine segment
 // when the file was actually split (their test ids are part of the UI contract).
-func (app : &CdmUi) progress_cell(b : &mut ViewBuilder, parent : NodeId, key : Key, slot : u32, st : int, down : i64, total : i64, segs : &vector<SegView>, tid : string_view) {
-    var col = b.column(key, Style.new().width(Dim.Px(UI_COL_PROGRESS)).gap(Space.XXS))
+// The segment strip is always present (empty when hidden) so every row keeps
+// the same height whether or not it has per-segment dots.
+func (app : &CdmUi) progress_cell(b : &mut ViewBuilder, parent : NodeId, key : Key, slot : u32, st : int, down : i64, total : i64, segs : &vector<SegView>, tid : string_view, col_w : float, show_segments : bool) {
+    var col = b.column(key, Style.new().width(Dim.Px(col_w)).height(Dim.Px(24.0f)).gap(Space.XXS))
     b.child(parent, col)
     if(tid.size() > 0u) { b.test_id(col, tid) }
     var prow = b.row(key_of("cdm_prog_row", key.id()), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
@@ -574,7 +708,8 @@ func (app : &CdmUi) progress_cell(b : &mut ViewBuilder, parent : NodeId, key : K
     var pct = pct_of(down, total)
     // Same reason as thin_segment_bar: an explicit pixel width is exact where
     // Percent would resolve against the enclosing row.
-    var track_w = UI_COL_PROGRESS - 30.0f - 8.0f
+    var track_w = col_w - 30.0f - 8.0f
+    if(track_w < 8.0f) { track_w = 8.0f }
     var fill = b.row(key_of("cdm_prog_fill", key.id()), Style.new().width(Dim.Px(track_w * (pct as float) / 100.0f)).height(Dim.Fill()).background(progress_token(st)).radius(Radius.Full))
     b.child(track, fill)
     var pct_s = string()
@@ -582,12 +717,13 @@ func (app : &CdmUi) progress_cell(b : &mut ViewBuilder, parent : NodeId, key : K
     pct_s.append_view("%")
     var pt = b.text(key_of("cdm_prog_pct", key.id()), pct_s.to_view(), Style.new().width(Dim.Px(30.0f)).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
     b.child(prow, pt)
-    if(segs.size() > 1u) {
-        var srow = b.row(key_of("cdm_prog_segs", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(4.0f)).gap(Space.XXS))
-        b.child(col, srow)
+    var srow = b.row(key_of("cdm_prog_segs", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(4.0f)).gap(Space.XXS))
+    b.child(col, srow)
+    if(show_segments && segs.size() > 1u) {
         var si : size_t = 0u
         var seg_n = segs.size() as float
-        var seg_w = (UI_COL_PROGRESS - (seg_n - 1.0f) * 2.0f) / seg_n
+        var seg_w = (col_w - (seg_n - 1.0f) * 2.0f) / seg_n
+        if(seg_w < 2.0f) { seg_w = 2.0f }
         while(si < segs.size()) {
             var sg = segs.at_ref(si)
             var seg_tid = slot_test_id(string_view("cdm_row_seg_"), slot)
@@ -604,10 +740,10 @@ func (app : &CdmUi) progress_cell(b : &mut ViewBuilder, parent : NodeId, key : K
 func (app : &CdmUi) stat_cell(b : &mut ViewBuilder, parent : NodeId, key : Key, kid : u64, width : float, main : string_view, sub : string_view, sub_tone : ColorToken) {
     var c = b.column(key, Style.new().width(Dim.Px(width)).gap(Space.XXS))
     b.child(parent, c)
-    var m = b.text(key_of("cdm_stat_main", kid), main, Style.new().width(Dim.Fill()).text(TextRole.Label).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var m = b.text(key_of("cdm_stat_main", kid), main, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Label).foreground(ColorToken.OnSurface)))
     b.child(c, m)
     if(sub.size() > 0u) {
-        var s = b.text(key_of("cdm_stat_sub", kid), sub, Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(sub_tone).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+        var s = b.text(key_of("cdm_stat_sub", kid), sub, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(sub_tone)))
         b.child(c, s)
     }
 }
@@ -672,7 +808,9 @@ func (app : &CdmUi) row_menu(b : &mut ViewBuilder, root : NodeId, parent : NodeI
 func (app : &CdmUi) row_view(b : &mut ViewBuilder, root : NodeId, parent : NodeId, it : *mut DownloadItem, slot : u32) {
     var st = unsafe(it.state)
     var sk = slot as u64
-    var row = b.row(key_of("cdm_row", sk), Style.new().width(Dim.Fill()).height(Dim.Px(UI_QUEUE_ROW_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.SurfaceRaised))
+    var vw = b.frame_data.viewport.size.width
+    var m = queue_metrics(vw)
+    var row = b.row(key_of("cdm_row", sk), Style.new().width(Dim.Fill()).height(Dim.Px(UI_QUEUE_ROW_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.SurfaceRaised).clip(true))
     b.child(parent, row)
     b.state_style(row, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
 
@@ -684,11 +822,11 @@ func (app : &CdmUi) row_view(b : &mut ViewBuilder, root : NodeId, parent : NodeI
     b.child(tile, ti)
 
     // Name + meta.
-    var name_w = queue_name_width(b.frame_data.viewport.size.width)
-    var name_col = b.column(key_of("cdm_row_name_col", sk), Style.new().width(Dim.Px(name_w)).gap(Space.XXS))
+    var name_w = queue_name_width(vw)
+    var name_col = b.column(key_of("cdm_row_name_col", sk), Style.new().width(Dim.Px(name_w)).gap(Space.XXS).clip(true))
     b.child(row, name_col)
     var dn = unsafe(it.display_filename())
-    var name = b.text(key_of("cdm_row_name", sk), dn.to_view(), Style.new().width(Dim.Px(name_w)).text(TextRole.Label).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var name = b.text(key_of("cdm_row_name", sk), dn.to_view(), ellipsis(Style.new().width(Dim.Px(name_w)).text(TextRole.Label).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface)))
     b.child(name_col, name)
     var segs = parse_segments_json(unsafe(it.segments_json.to_view()))
     var meta = string()
@@ -702,19 +840,21 @@ func (app : &CdmUi) row_view(b : &mut ViewBuilder, root : NodeId, parent : NodeI
     if(err_text.size() > 0u) {
         meta.append_view(" · ")
         meta.append_string(&err_text)
-    } else if(segs.size() > 1u) {
+    } else if(segs.size() > 1u && (st == STATE_DOWNLOADING || st == STATE_QUEUED)) {
+        // Connection count is live information; a finished item would keep
+        // claiming "8 connections" long after the sockets are gone.
         meta.append_view(" · ")
         meta.append_uinteger(segs.size() as ubigint)
         meta.append_view(" connections")
     }
-    var meta_node = b.text(key_of("cdm_row_meta", sk), meta.to_view(), Style.new().width(Dim.Px(name_w)).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var meta_node = b.text(key_of("cdm_row_meta", sk), meta.to_view(), ellipsis(Style.new().width(Dim.Px(name_w)).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted)))
     b.child(name_col, meta_node)
 
     // Status.
-    var status_col = b.row(key_of("cdm_row_status_col", sk), Style.new().width(Dim.Px(UI_COL_STATUS)).align_items(Align.Center))
+    var status_col = b.row(key_of("cdm_row_status_col", sk), Style.new().width(Dim.Px(m.status)).align_items(Align.Center).clip(true))
     b.child(row, status_col)
     var badge_tid = slot_test_id(string_view("cdm_row_badge_"), slot)
-    app.state_pill(b, status_col, key_of("cdm_row_badge", sk), st, badge_tid.to_view())
+    app.state_pill(b, status_col, key_of("cdm_row_badge", sk), st, badge_tid.to_view(), m.status)
 
     // Size.
     var total = unsafe(it.total_bytes)
@@ -729,7 +869,7 @@ func (app : &CdmUi) row_view(b : &mut ViewBuilder, root : NodeId, parent : NodeI
     } else {
         size_sub.append_view("unknown size")
     }
-    app.stat_cell(b, row, key_of("cdm_row_size", sk), sk * 2u64, UI_COL_SIZE, size_main.to_view(), size_sub.to_view(), ColorToken.OnSurfaceMuted)
+    app.stat_cell(b, row, key_of("cdm_row_size", sk), sk * 2u64, m.size, size_main.to_view(), size_sub.to_view(), ColorToken.OnSurfaceMuted)
 
     // Speed + ETA.
     var speed = unsafe(it.speed_bytes_per_sec)
@@ -751,29 +891,33 @@ func (app : &CdmUi) row_view(b : &mut ViewBuilder, root : NodeId, parent : NodeI
         } else if(st == STATE_QUEUED) { spd_sub = string::make("waiting") }
         else { spd_sub = string::make("starting") }
     }
-    app.stat_cell(b, row, key_of("cdm_row_speed", sk), sk * 2u64 + 1u64, UI_COL_SPEED, spd_main.to_view(), spd_sub.to_view(), ColorToken.OnSurfaceMuted)
+    app.stat_cell(b, row, key_of("cdm_row_speed", sk), sk * 2u64 + 1u64, m.speed, spd_main.to_view(), spd_sub.to_view(), ColorToken.OnSurfaceMuted)
 
     // Progress.
     var prog_tid = slot_test_id(string_view("cdm_row_progress_"), slot)
-    app.progress_cell(b, row, key_of("cdm_row_progress", sk), slot, st, down, total, &segs, prog_tid.to_view())
+    app.progress_cell(b, row, key_of("cdm_row_progress", sk), slot, st, down, total, &segs, prog_tid.to_view(), m.progress, m.show_segments)
 
-    // Actions: the same action ids as before, now compact icon buttons.
-    var acts = b.row(key_of("cdm_row_actions", sk), Style.new().width(Dim.Px(UI_COL_ACTIONS)).gap(Space.XXS).align_items(Align.Center).justify(Justify.End))
+    // Actions. Narrow windows keep only the contextual action plus the ⋮
+    // menu (cancel/folder/remove/edit all live in that menu), so the row
+    // never runs past the card's right edge.
+    var acts = b.row(key_of("cdm_row_actions", sk), Style.new().width(Dim.Px(m.actions)).gap(Space.XXS).align_items(Align.Center).justify(Justify.End))
     b.child(row, acts)
     if(st == STATE_DOWNLOADING || st == STATE_QUEUED) {
         var _0 = app.row_action(b, acts, slot, ACT_PAUSE, string_view::make("pause"), string_view::make("Pause"))
-        var _2 = app.row_action(b, acts, slot, ACT_CANCEL, string_view::make("x"), string_view::make("Cancel"))
+        if(!m.compact_actions) { var _2 = app.row_action(b, acts, slot, ACT_CANCEL, string_view::make("x"), string_view::make("Cancel")) } else { }
     } else if(st == STATE_PAUSED) {
         var _1 = app.row_action(b, acts, slot, ACT_RESUME, string_view::make("play"), string_view::make("Resume"))
-        var _2 = app.row_action(b, acts, slot, ACT_CANCEL, string_view::make("x"), string_view::make("Cancel"))
+        if(!m.compact_actions) { var _2 = app.row_action(b, acts, slot, ACT_CANCEL, string_view::make("x"), string_view::make("Cancel")) } else { }
     } else if(st == STATE_FAILED || st == STATE_CANCELLED) {
         var _3 = app.row_action(b, acts, slot, ACT_RETRY, string_view::make("download"), string_view::make("Retry"))
-        var _7 = app.row_action(b, acts, slot, ACT_RESTART, string_view::make("upload"), string_view::make("Restart"))
+        if(!m.compact_actions) { var _7 = app.row_action(b, acts, slot, ACT_RESTART, string_view::make("upload"), string_view::make("Restart")) } else { }
     } else if(st == STATE_DONE) {
         var _5 = app.row_action(b, acts, slot, ACT_OPEN, string_view::make("file"), string_view::make("Open"))
     }
-    var _6 = app.row_action(b, acts, slot, ACT_FOLDER, string_view::make("folder"), string_view::make("Show in folder"))
-    var _4 = app.row_action(b, acts, slot, ACT_REMOVE, string_view::make("trash"), string_view::make("Remove"))
+    if(!m.compact_actions) {
+        var _6 = app.row_action(b, acts, slot, ACT_FOLDER, string_view::make("folder"), string_view::make("Show in folder"))
+        var _4 = app.row_action(b, acts, slot, ACT_REMOVE, string_view::make("trash"), string_view::make("Remove"))
+    }
     var _m = app.row_menu(b, root, acts, sk, slot, st)
 }
 
@@ -795,9 +939,24 @@ func (app : &CdmUi) empty_queue_view(b : &mut ViewBuilder, parent : NodeId) {
     b.child(block, tile)
     var ic = icon(b, key_of("cdm_empty_icon", 198u64), IconProps.make(cdm_icon(string_view::make("download")), "Downloads", Space.LG, ColorToken.Primary))
     b.child(tile, ic)
-    var title = b.text(key_of("cdm_empty_title", 199u64), "No downloads yet", Style.new().text(TextRole.H4).foreground(ColorToken.OnSurface).max_lines(1u16))
+    // Copy follows the active facet: an empty category is not an empty queue.
+    var title_s = string::make("No downloads yet")
+    var body_s = string::make("Add a download or drop a link to get started.")
+    if(app.category_filter >= 0) {
+        var cn = format_category(app.category_filter)
+        title_s = string::make("No ")
+        title_s.append_string(&cn)
+        title_s.append_view(" downloads yet")
+        body_s = string::make("Downloads in this category will appear here.")
+    } else if(app.filter != 0u8) {
+        title_s = string::make("No ")
+        title_s.append_view(state_title_word(app.filter))
+        title_s.append_view(" downloads")
+        body_s = string::make("Nothing matches this filter right now.")
+    }
+    var title = b.text(key_of("cdm_empty_title", 199u64), title_s.to_view(), Style.new().max_width(420.0f).text(TextRole.H4).foreground(ColorToken.OnSurface).wrap(WrapMode.Wrap).max_lines(2u16).text_overflow(TextOverflow.Ellipsis))
     b.child(block, title)
-    var body = b.text(key_of("cdm_empty_body", 200u64), "Add a download or drop a link to get started.", Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var body = b.text(key_of("cdm_empty_body", 200u64), body_s.to_view(), Style.new().max_width(420.0f).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).wrap(WrapMode.Wrap).max_lines(2u16).text_overflow(TextOverflow.Ellipsis))
     b.child(block, body)
     var add = button(b, key_of("cdm_empty_add", 201u64), ButtonProps.make("Add download", CommandId.make(CMD_ADD_OPEN), ButtonVariant.Primary, ControlSize.Sm, 0u32, false, false, "cdm_empty_add"))
     b.child(block, add)
@@ -817,16 +976,18 @@ func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : Nod
     b.child(wrap, card)
 
     // Column header.
+    var vw = b.frame_data.viewport.size.width
+    var m = queue_metrics(vw)
     var cols = b.row(key_of("cdm_table_head", 181u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_TABLE_HEAD_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.SurfaceSunken).border(Border{width:1.0f,color:ColorToken.Border}))
     b.child(card, cols)
     var c0 = b.row(key_of("cdm_th_tile", 182u64), Style.new().width(Dim.Px(UI_TILE_SIZE)))
     b.child(cols, c0)
-    micro_label(b, cols, key_of("cdm_th_name", 183u64), "NAME", Dim.Px(queue_name_width(b.frame_data.viewport.size.width)))
-    micro_label(b, cols, key_of("cdm_th_status", 184u64), "STATUS", Dim.Px(UI_COL_STATUS))
-    micro_label(b, cols, key_of("cdm_th_size", 185u64), "SIZE", Dim.Px(UI_COL_SIZE))
-    micro_label(b, cols, key_of("cdm_th_speed", 186u64), "SPEED", Dim.Px(UI_COL_SPEED))
-    micro_label(b, cols, key_of("cdm_th_progress", 187u64), "PROGRESS", Dim.Px(UI_COL_PROGRESS))
-    micro_label(b, cols, key_of("cdm_th_actions", 188u64), "", Dim.Px(UI_COL_ACTIONS))
+    micro_label(b, cols, key_of("cdm_th_name", 183u64), "NAME", Dim.Px(queue_name_width(vw)))
+    micro_label(b, cols, key_of("cdm_th_status", 184u64), "STATUS", Dim.Px(m.status))
+    micro_label(b, cols, key_of("cdm_th_size", 185u64), "SIZE", Dim.Px(m.size))
+    micro_label(b, cols, key_of("cdm_th_speed", 186u64), "SPEED", Dim.Px(m.speed))
+    micro_label(b, cols, key_of("cdm_th_progress", 187u64), "PROGRESS", Dim.Px(m.progress))
+    micro_label(b, cols, key_of("cdm_th_actions", 188u64), "", Dim.Px(m.actions))
 
     var scroll = b.scroll(key_of("cdm_queue_scroll", 108u64), Style.new().width(Dim.Fill()).height(Dim.Fill()), Axis.Vertical)
     b.child(card, scroll)
@@ -869,10 +1030,15 @@ func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : Nod
     fsum.append_view(" queued · ")
     fsum.append_uinteger(done as ubigint)
     fsum.append_view(" completed")
-    var ft = b.text(key_of("cdm_queue_foot_text", 190u64), fsum.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var ft = b.text(key_of("cdm_queue_foot_text", 190u64), fsum.to_view(), ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted)))
     b.child(foot, ft)
     var show_all = button(b, key_of("cdm_queue_show_all", 191u64), ButtonProps.make("Show all", CommandId.make(CMD_RESET_FILTERS), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_queue_show_all"))
     b.child(foot, show_all)
+    // Narrow windows move the bulk Clear finished action here: the content head
+    // has no room for it next to the compact sort control.
+    if(m.compact_head) {
+        var _clear = app.icon_action(b, foot, key_of("cdm_head_clear", KEY_NS_STATIC + 23u64), CommandId.make(CMD_CLEAR_FINISHED), string_view::make("trash"), string_view::make("Clear finished"), string_view::make("cdm_clear_finished"), 28.0f)
+    }
 }
 
 // ---- status bar ----------------------------------------------------------
@@ -957,7 +1123,10 @@ func (app : &CdmUi) field_view(b : &mut ViewBuilder, parent : NodeId, k : Key, l
 // Field plus a native "Browse…" button. Only used on Linux: the GTK chooser is
 // the ui_native shell integration and has no headless equivalent.
 func (app : &CdmUi) field_browse_view(b : &mut ViewBuilder, parent : NodeId, k : Key, label : string_view, value : string_view, hint : string_view, test_id : string_view, browse_cmd : u32) {
-    var row = b.row(key_of("cdm_field_browse_row", (k.id() << 1u64) | 1u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
+    // Align.End keeps the button's bottom edge on the input's bottom edge: the
+    // text field is 38 px while a ControlSize.Md button is taller, so centering
+    // the row visibly misaligns the two.
+    var row = b.row(key_of("cdm_field_browse_row", (k.id() << 1u64) | 1u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.End))
     b.child(parent, row)
     app.field_view(b, row, k, label, value, hint, test_id)
     var browse_tid = string()
@@ -989,17 +1158,17 @@ func cdm_dialog(b : &mut ViewBuilder, key : Key, title : string_view, descriptio
 
     var edge = ColorToken.BorderStrong
     if(danger) { edge = ColorToken.Danger }
-    var panel = b.column(key_of("cdm_dlg_panel", key.id()), Style.new().width(Dim.Px(width)).max_width(width).align_self(Align.Center).background(ColorToken.SurfaceOverlay).border(Border{width:1.0f,color:edge}).radius(Radius.LG).shadow(Elevation.High).padding_all(Space.LG).gap(Space.MD))
+    var panel = b.column(key_of("cdm_dlg_panel", key.id()), Style.new().width(Dim.Px(width)).max_width(width).align_self(Align.Center).background(ColorToken.SurfaceOverlay).border(Border{width:1.0f,color:edge}).radius(Radius.LG).shadow(Elevation.High).padding_all(Space.LG).gap(Space.SM))
     b.child(ov, panel)
 
     var head = b.row(key_of("cdm_dlg_head", key.id()), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Start).justify(Justify.SpaceBetween))
     b.child(panel, head)
     var titles = b.column(key_of("cdm_dlg_titles", key.id()), Style.new().grow(1.0f).gap(Space.XXS))
     b.child(head, titles)
-    var tn = b.text(key_of("cdm_dlg_title", key.id()), title, Style.new().width(Dim.Fill()).text(TextRole.H4).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var tn = b.text(key_of("cdm_dlg_title", key.id()), title, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.H4).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface)))
     b.child(titles, tn)
     if(description.size() > 0u) {
-        var dn = b.text(key_of("cdm_dlg_desc", key.id()), description, Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(3u16).text_overflow(TextOverflow.Ellipsis))
+        var dn = b.text(key_of("cdm_dlg_desc", key.id()), description, Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).wrap(WrapMode.Wrap).max_lines(3u16).text_overflow(TextOverflow.Ellipsis))
         b.child(titles, dn)
     }
     if(close_cmd.is_valid()) {
@@ -1017,9 +1186,17 @@ func cdm_dialog(b : &mut ViewBuilder, key : Key, title : string_view, descriptio
     if(body_height > 0.0f) {
         body = b.scroll(key_of("cdm_dlg_body", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(body_height)), Axis.Vertical)
         b.child(panel, body)
+        // The UI library draws no scrollbar, so a too-short body looked like
+        // silently clipped fields. A quiet chevron marks the scrollable area.
+        var hint = b.row(key_of("cdm_dlg_scroll_hint", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(12.0f)).align_items(Align.Center).justify(Justify.Center))
+        b.child(panel, hint)
+        var hi = icon(b, key_of("cdm_dlg_scroll_icon", key.id()), IconProps.make(cdm_icon(string_view::make("chevron-down")), "Scroll for more", Space.XS, ColorToken.OnSurfaceFaint))
+        b.child(hint, hi)
+        b.semantics(hint, kit_sem(Role.Image, "Scroll for more"))
+        b.test_id(hint, "cdm_dlg_scroll_hint")
     }
 
-    var actions_row = b.row(key_of("cdm_dlg_actions", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(40.0f)).gap(Space.SM).align_items(Align.Center).justify(Justify.End))
+    var actions_row = b.row(key_of("cdm_dlg_actions", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(36.0f)).gap(Space.SM).align_items(Align.Center).justify(Justify.End))
     b.child(panel, actions_row)
     var i : size_t = 0u
     while(i < actions.size()) {
@@ -1041,7 +1218,7 @@ func cdm_dialog(b : &mut ViewBuilder, key : Key, title : string_view, descriptio
 // and the controls stacked underneath. The kit FormSection uses a 16 px H4,
 // which would compete with the dialog title; this keeps sections subordinate.
 func dlg_section(b : &mut ViewBuilder, parent : NodeId, key : Key, title : string_view, desc : string_view, tid : string_view) : NodeId {
-    var sec = b.column(key, Style.new().width(Dim.Fill()).gap(Space.SM))
+    var sec = b.column(key, Style.new().width(Dim.Fill()).gap(Space.XS))
     b.child(parent, sec)
     var titles = b.column(key_of("cdm_sec_titles", key.id()), Style.new().width(Dim.Fill()).gap(Space.XXS))
     b.child(sec, titles)
@@ -1080,7 +1257,7 @@ func (app : &CdmUi) field_pair(b : &mut ViewBuilder, parent : NodeId, cell_w : f
 func (app : &CdmUi) toggle_row(b : &mut ViewBuilder, parent : NodeId, key : Key, label : string_view, checked : bool, cmd : u32, tid : string_view) {
     var row = b.row(key, Style.new().width(Dim.Fill()).height(Dim.Px(32.0f)).gap(Space.SM).align_items(Align.Center).radius(Radius.SM))
     b.child(parent, row)
-    var t = b.text(key_of("cdm_toggle_label", key.id()), label, Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var t = b.text(key_of("cdm_toggle_label", key.id()), label, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface)))
     b.child(row, t)
     var track_bg = ColorToken.BorderStrong
     if(checked) { track_bg = ColorToken.Primary }
@@ -1104,7 +1281,7 @@ func (app : &CdmUi) toggle_row(b : &mut ViewBuilder, parent : NodeId, key : Key,
 func (app : &CdmUi) segment_row(b : &mut ViewBuilder, parent : NodeId, key : Key, label : string_view, opts : &[string_view], selected : u32, base : u32, tid : string_view) {
     var row = b.row(key, Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
     b.child(parent, row)
-    var t = b.text(key_of("cdm_seg_label", key.id()), label, Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var t = b.text(key_of("cdm_seg_label", key.id()), label, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface)))
     b.child(row, t)
     var seg = segmented_control(b, key_of("cdm_seg", key.id()), SegmentedControlProps.make(opts, selected, CommandId.make(base), false, tid))
     b.child(row, seg)
@@ -1143,12 +1320,12 @@ func (app : &CdmUi) add_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var vh = b.frame_data.viewport.size.height
     var dw = UI_DIALOG_WIDTH_ADD
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var bh = vh - 210.0f
-    if(bh < 120.0f) { bh = 120.0f }
-    if(bh > 420.0f) { bh = 420.0f }
+    var bh = vh - 170.0f
+    if(bh < 160.0f) { bh = 160.0f }
+    if(bh > 560.0f) { bh = 560.0f }
     var d = cdm_dialog(b, key_of("cdm_add_dialog", 111u64), "Add download", "Queue a new download from a link.", acts.as_span(), CommandId.make(CMD_ADD_CANCEL), dw, bh, false, Role.Dialog, "cdm_add_dialog")
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_add_form", 112u64), Style.new().width(Dim.Fill()).gap(Space.LG))
+    var col = b.column(key_of("cdm_add_form", 112u64), Style.new().width(Dim.Fill()).gap(Space.XS))
     b.child(d.body, col)
 
     var link = dlg_section(b, col, key_of("cdm_add_sec_link", 4200u64), "Link", "HTTP, HTTPS, FTP and YouTube links are accepted.", "")
@@ -1175,12 +1352,12 @@ func (app : &CdmUi) edit_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var vh = b.frame_data.viewport.size.height
     var dw = UI_DIALOG_WIDTH_ADD
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var bh = vh - 210.0f
-    if(bh < 120.0f) { bh = 120.0f }
-    if(bh > 420.0f) { bh = 420.0f }
+    var bh = vh - 170.0f
+    if(bh < 160.0f) { bh = 160.0f }
+    if(bh > 520.0f) { bh = 520.0f }
     var d = cdm_dialog(b, key_of("cdm_edit_dialog", 130u64), "Edit download", "Only stopped items can be edited.", acts.as_span(), CommandId.make(CMD_EDIT_CANCEL), dw, bh, false, Role.Dialog, "cdm_edit_dialog")
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_edit_form", 131u64), Style.new().width(Dim.Fill()).gap(Space.LG))
+    var col = b.column(key_of("cdm_edit_form", 131u64), Style.new().width(Dim.Fill()).gap(Space.XS))
     b.child(d.body, col)
 
     var dest = dlg_section(b, col, key_of("cdm_edit_sec_dest", 4300u64), "Destination", "Leave a field empty to keep the current value.", "")
@@ -1204,12 +1381,12 @@ func (app : &CdmUi) change_url_dialog_view(b : &mut ViewBuilder, root : NodeId) 
     var vh = b.frame_data.viewport.size.height
     var dw = UI_DIALOG_WIDTH_ADD
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var bh = vh - 260.0f
-    if(bh < 120.0f) { bh = 120.0f }
-    if(bh > 340.0f) { bh = 340.0f }
+    var bh = vh - 240.0f
+    if(bh < 140.0f) { bh = 140.0f }
+    if(bh > 360.0f) { bh = 360.0f }
     var d = cdm_dialog(b, key_of("cdm_change_dialog", 140u64), "Change URL", "Point this download at a fresh link.", acts.as_span(), CommandId.make(CMD_CHANGE_CANCEL), dw, bh, false, Role.Dialog, "cdm_change_dialog")
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_change_form", 141u64), Style.new().width(Dim.Fill()).gap(Space.LG))
+    var col = b.column(key_of("cdm_change_form", 141u64), Style.new().width(Dim.Fill()).gap(Space.SM))
     b.child(d.body, col)
 
     // Current file / downloaded bytes / URL come from the live snapshot.
@@ -1227,7 +1404,7 @@ func (app : &CdmUi) change_url_dialog_view(b : &mut ViewBuilder, root : NodeId) 
     var cur = dlg_section(b, col, key_of("cdm_change_sec_cur", 4400u64), "Current download", "Progress is kept when the new link resumes the same file.", "")
     var card = b.column(key_of("cdm_change_card", 4401u64), Style.new().width(Dim.Fill()).padding_all(Space.SM).gap(Space.XXS).background(ColorToken.SurfaceSunken).radius(Radius.SM))
     b.child(cur, card)
-    var l1 = b.text(key_of("cdm_change_file", 142u64), info_file.to_view(), Style.new().width(Dim.Fill()).text(TextRole.BodyStrong).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var l1 = b.text(key_of("cdm_change_file", 142u64), info_file.to_view(), ellipsis(Style.new().width(Dim.Fill()).text(TextRole.BodyStrong).foreground(ColorToken.OnSurface)))
     b.child(card, l1)
     var l2 = b.text(key_of("cdm_change_downloaded", 143u64), info_down.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted))
     b.child(card, l2)
@@ -1420,13 +1597,13 @@ func (app : &CdmUi) settings_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var vh = b.frame_data.viewport.size.height
     var dw = UI_DIALOG_WIDTH_SETTINGS
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var bh = vh - 210.0f
-    if(bh < 120.0f) { bh = 120.0f }
-    if(bh > 560.0f) { bh = 560.0f }
+    var bh = vh - 170.0f
+    if(bh < 160.0f) { bh = 160.0f }
+    if(bh > 640.0f) { bh = 640.0f }
     var d = cdm_dialog(b, key_of("cdm_settings_dialog", 117u64), "Settings", "Changes apply immediately and are saved to disk.", acts.as_span(), CommandId.make(CMD_SETTINGS_CANCEL), dw, bh, false, Role.Dialog, "cdm_settings_dialog")
     b.child(root, d.root)
     b.test_id(d.body, "cdm_settings_body")
-    var col = b.column(key_of("cdm_settings_form", 118u64), Style.new().width(Dim.Fill()).gap(Space.XL))
+    var col = b.column(key_of("cdm_settings_form", 118u64), Style.new().width(Dim.Fill()).gap(Space.LG))
     b.child(d.body, col)
 
     app.settings_general(b, col)
@@ -1446,11 +1623,14 @@ func (app : &CdmUi) settings_dialog_view(b : &mut ViewBuilder, root : NodeId) {
 // Expiry is evaluated here too (view never mutates the model), so an expired
 // toast stops being drawn even when the host delivers no further Frame event.
 func (app : &CdmUi) toast_view(b : &mut ViewBuilder, root : NodeId, now_ms : double) {
-    if(toast_expired(now_ms, app.toast_at, TOAST_MS, false)) { return }
+    if(app.toast_expired_now(now_ms)) { return }
     var toasts = vector<ToastData>()
     toasts.push(ToastData.make(app.toast_text.to_view(), "", app.toast_tone, "", CommandId.make(0u32), CommandId.make(CMD_TOAST_CLOSE), TOAST_MS, app.toast_at, false, "cdm_toast"))
-    var th = toast_host(b, key_of("cdm_toast_host", 124u64), ToastHostProps.make(toasts.as_span(), 3u32, OverlayPlacement.TopEnd, "cdm_toast_host"))
+    var th = toast_host(b, key_of("cdm_toast_host", 124u64), ToastHostProps.make(toasts.as_span(), 3u32, OverlayPlacement.BottomEnd, "cdm_toast_host"))
     if(th.is_valid()) {
+        // Bottom-end is the usual notification corner, but the 30 px status
+        // bar owns the last strip of the window: keep the toast just above it.
+        b.overlay_options(th, OverlayPlacement.BottomEnd, UI_STATUS_HEIGHT + 8.0f, true, true, false)
         // The GTK host only keeps rendering while an animation is active. A
         // delayed fade-out keeps the frame clock running for the toast's whole
         // lifetime, so `toast_expired` is actually reached without user input.

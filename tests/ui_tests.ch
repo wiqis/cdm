@@ -1706,3 +1706,165 @@ public func CDM_UI_settings_string_serializer_carries_scheduler(env : &mut TestE
     if(!back.download_scheduler_start.equals_view("02:30")) { env.error("scheduler start did not round-trip") }
     if(!back.download_scheduler_end.equals_view("06:15")) { env.error("scheduler end did not round-trip") }
 }
+
+// The Ledger layout has to stay usable when the window is narrow. Regression
+// for the QA findings A11Y-004/A11Y-013: rows used to overflow at 1024 and 800
+// (actions clipped, badge painted over the name) and the header/filter row ran
+// past the viewport. Exact sizes come from the harness viewport.
+func ui_rect_right_over(r : Rect, limit : float) : bool { return r.x + r.w > limit + 0.5f }
+
+func <A> ui_check_node_inside(env : &mut TestEnv, h : &UiHarness<A>, tid : string_view, limit : float) where A : Application {
+    var found = h.find_test_id(tid)
+    if(found is Option.None) { env.error("missing node"); return } else {}
+    var Some(n) = found else unsafe { unreachable }
+    var bo = h.bounds(n)
+    if(bo is Option.None) { env.error("missing bounds"); return } else {}
+    var Some(r) = bo else unsafe { unreachable }
+    if(ui_rect_right_over(r, limit)) { env.error("node escapes the viewport") }
+}
+
+@test
+public func CDM_UI_responsive_layout_fits_narrow_windows(env : &mut TestEnv) {
+    var dir = ui_begin(string_view::make("responsive"))
+    var dm = cdm::DownloadManager()
+    dm.max_concurrent = 0
+    dm.download_dir = dir.copy()
+    var settings = cdm::CdmSettings()
+    settings.download_dir = dir.copy()
+    var app = UiTestApp { inner : cdm::CdmUi.make(&raw mut dm, settings) }
+    var h_r = make_harness(&mut app, ui_options())
+    if(h_r is Result.Err) { env.error("harness could not start"); ui_rm(dir.to_view()); return }
+    var Ok(h) = h_r else unsafe { unreachable }
+
+    var ids = vector<string>()
+    var urls = vector<string>()
+    ids.push(string("r-0")); urls.push(string("https://example.com/a-really-long-filename-that-should-be-ellipsized-in-the-queue-row-0123456789-abcdefghij.iso"))
+    ids.push(string("r-1")); urls.push(string("https://example.com/ubuntu-24.04-desktop-amd64.iso"))
+    ids.push(string("r-2")); urls.push(string("https://example.com/report.pdf"))
+    ids.push(string("r-3")); urls.push(string("https://example.com/photo.jpg"))
+    var ai : size_t = 0u
+    while(ai < ids.size()) {
+        var idv = ids.at_ref(ai)
+        var uv = urls.at_ref(ai)
+        var _a = cdm::add_task_ex_id(&mut dm, idv.to_view(), uv.to_view(), string_view::make_view(&dir), string_view(), 0, 0)
+        ai = ai + 1u
+    }
+    ui_set_item_state(&mut dm, ids.at_ref(0u), cdm::STATE_PAUSED)
+    ui_set_item_state(&mut dm, ids.at_ref(1u), cdm::STATE_DONE)
+    ui_set_item_state(&mut dm, ids.at_ref(2u), cdm::STATE_FAILED)
+    ui_set_item_state(&mut dm, ids.at_ref(3u), cdm::STATE_FAILED)
+    h.app_mut().inner.poll()
+    ui_step(&mut h, 2u32)
+
+    var widths = vector<float>(); widths.push(1280.0f); widths.push(1024.0f); widths.push(800.0f)
+    var heights = vector<float>(); heights.push(800.0f); heights.push(700.0f); heights.push(600.0f)
+    var si : size_t = 0u
+    while(si < widths.size()) {
+        var vw = widths.at(si)
+        var vh = heights.at(si)
+        h.set_size(vw, vh)
+        ui_step(&mut h, 2u32)
+
+        var rep = h.audit()
+        if(rep.errors > 0u) { ui_report_audit(env, &rep) }
+
+        // Chrome must not run past the viewport.
+        var of = h.overflow_findings()
+        var fi : size_t = 0u
+        while(fi < of.size()) {
+            var f = unsafe { of.get_ptr(fi) }
+            var tid = unsafe { f.test_id }
+            if(tid.starts_with(&string_view::make("cdm_header"))) { env.error("header control overflows the viewport") } else {}
+            if(tid.starts_with(&string_view::make("cdm_clear"))) { env.error("clear finished overflows the viewport") } else {}
+            fi = fi + 1u
+        }
+
+        // Row actions and the row menu stay inside the window at every size.
+        ui_check_node_inside(env, &h, string_view::make("cdm_act_0_1"), vw)
+        ui_check_node_inside(env, &h, string_view::make("cdm_menu_btn_0"), vw)
+        ui_check_node_inside(env, &h, string_view::make("cdm_header_settings"), vw)
+
+        // The name column ends before the badge starts (the old bug painted
+        // the badge over the name).
+        var name_id = h.find_test_id(string_view::make("cdm_row_name_0"))
+        var badge_id = h.find_test_id(string_view::make("cdm_row_badge_0"))
+        if(name_id is Option.Some && badge_id is Option.Some) {
+            var Some(nn) = name_id else unsafe { unreachable }
+            var Some(bn) = badge_id else unsafe { unreachable }
+            var nbo = h.bounds(nn)
+            var bbo = h.bounds(bn)
+            if(nbo is Option.Some && bbo is Option.Some) {
+                var Some(nr) = nbo else unsafe { unreachable }
+                var Some(br) = bbo else unsafe { unreachable }
+                if(nr.x + nr.w > br.x + 0.5f) { env.error("name overlaps the status badge") }
+            }
+        }
+
+        // Sidebar collapses to the icon rail below 900 px.
+        var side_id = h.find_test_id(string_view::make("cdm_sidebar"))
+        if(side_id is Option.Some) {
+            var Some(sn) = side_id else unsafe { unreachable }
+            var sbo = h.bounds(sn)
+            if(sbo is Option.Some) {
+                var Some(sr) = sbo else unsafe { unreachable }
+                if(vw < 900.0f && sr.w > 60.0f) { env.error("sidebar should collapse to the rail") }
+                if(vw >= 900.0f && sr.w < 200.0f) { env.error("sidebar should be full width") }
+            }
+        }
+
+        // Clear finished is reachable at every size (head on wide, footer on narrow).
+        if(!ui_has(&h, string_view::make("cdm_clear_finished"))) { env.error("clear finished missing") }
+        // Settings is reachable at every size.
+        if(!ui_has(&h, string_view::make("cdm_header_settings"))) { env.error("settings button missing") }
+
+        // Exact-size proof (long name shows "..."; no row is clipped).
+        var shot_path = string::make("/tmp/cdm_responsive_")
+        shot_path.append_uinteger(vw as ubigint)
+        shot_path.append_view(".png")
+        var shot = h.screenshot(shot_path.to_view())
+        if(shot is Result.Err) { env.error("responsive screenshot failed") }
+        si = si + 1u
+    }
+
+    h.close()
+    ui_rm(dir.to_view())
+}
+
+// Dialogs at a small window: the body must stay scrollable with a visible
+// affordance instead of silently clipping fields. 800x600 is the QA size.
+@test
+public func CDM_UI_dialogs_scroll_at_800x600(env : &mut TestEnv) {
+    var dir = ui_begin(string_view::make("dialogs_small"))
+    var dm = cdm::DownloadManager()
+    dm.max_concurrent = 0
+    dm.download_dir = dir.copy()
+    var settings = cdm::CdmSettings()
+    settings.download_dir = dir.copy()
+    var app = UiTestApp { inner : cdm::CdmUi.make(&raw mut dm, settings) }
+    var h_r = make_harness(&mut app, ui_options())
+    if(h_r is Result.Err) { env.error("harness could not start"); ui_rm(dir.to_view()); return }
+    var Ok(h) = h_r else unsafe { unreachable }
+    h.set_size(800.0f, 600.0f)
+    ui_step(&mut h, 2u32)
+
+    if(!ui_click(&mut h, string_view::make("cdm_header_add"))) { env.error("add button missing at 800") }
+    if(!ui_has(&h, string_view::make("cdm_add_dialog"))) { env.error("add dialog missing") }
+    if(!ui_has(&h, string_view::make("cdm_add_url"))) { env.error("add URL field missing") }
+    if(!ui_has(&h, string_view::make("cdm_dlg_scroll_hint"))) { env.error("add dialog has no scroll affordance") }
+    var add_rep = h.audit()
+    if(add_rep.errors > 0u) { ui_report_audit(env, &add_rep) }
+    var add_shot = h.screenshot(string_view::make("/tmp/cdm_dialog_add_800.png"))
+    if(add_shot is Result.Err) { env.error("add dialog screenshot failed") }
+    if(!ui_click(&mut h, string_view::make("cdm_add_cancel"))) { env.error("add cancel missing") }
+
+    if(!ui_click(&mut h, string_view::make("cdm_header_settings"))) { env.error("settings button missing at 800") }
+    if(!ui_has(&h, string_view::make("cdm_settings_body"))) { env.error("settings body missing") }
+    if(!ui_has(&h, string_view::make("cdm_dlg_scroll_hint"))) { env.error("settings dialog has no scroll affordance") }
+    var set_rep = h.audit()
+    if(set_rep.errors > 0u) { ui_report_audit(env, &set_rep) }
+    var set_shot = h.screenshot(string_view::make("/tmp/cdm_dialog_settings_800.png"))
+    if(set_shot is Result.Err) { env.error("settings dialog screenshot failed") }
+
+    h.close()
+    ui_rm(dir.to_view())
+}

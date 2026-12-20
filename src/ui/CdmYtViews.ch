@@ -23,7 +23,7 @@ func (app : &CdmUi) yt_choice_row(b : &mut ViewBuilder, parent : NodeId, key_id 
     b.child(parent, row)
     var dot = b.row(key_of("cdm_yt_choice_dot", key_id), Style.new().width(Dim.Px(7.0f)).height(Dim.Px(7.0f)).radius(Radius.Full).background(mark))
     b.child(row, dot)
-    var t = b.text(key_of("cdm_yt_choice_t", key_id), label, Style.new().width(Dim.Fill()).text(TextRole.Label).foreground(fg).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var t = b.text(key_of("cdm_yt_choice_t", key_id), label, Style.new().width(Dim.Fill()).text(TextRole.Label).foreground(fg).wrap(WrapMode.Wrap).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
     b.child(row, t)
     b.focusable(row, 0i32)
     if(cmd.is_valid()) { b.command(row, cmd) }
@@ -55,7 +55,7 @@ func (app : &CdmUi) yt_entry_row(b : &mut ViewBuilder, parent : NodeId, key_id :
         var ck = icon(b, key_of("cdm_yt_entry_check", key_id), IconProps.make(cdm_icon(string_view::make("check")), "", Space.None, ColorToken.OnPrimary))
         b.child(box, ck)
     }
-    var t = b.text(key_of("cdm_yt_entry_label", key_id), label, Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var t = b.text(key_of("cdm_yt_entry_label", key_id), label, Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface).wrap(WrapMode.Wrap).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
     b.child(row, t)
     b.focusable(row, 0i32)
     if(cmd.is_valid()) { b.command(row, cmd) }
@@ -109,7 +109,7 @@ func (app : &CdmUi) yt_dialog_view(b : &mut ViewBuilder, root : NodeId) {
         var info = dlg_section(b, col, key_of("cdm_yt_sec_info", KEY_NS_YT + 601u64), "Details", "", "")
         var card = b.column(key_of("cdm_yt_info_card", KEY_NS_YT + 602u64), Style.new().width(Dim.Fill()).padding_all(Space.SM).gap(Space.XXS).background(ColorToken.SurfaceSunken).radius(Radius.SM))
         b.child(info, card)
-        var title_node = b.text(key_of("cdm_yt_title", KEY_NS_YT + 9u64), app.yt_title.to_view(), Style.new().width(Dim.Fill()).text(TextRole.BodyStrong).foreground(ColorToken.OnSurface).max_lines(2u16).text_overflow(TextOverflow.Ellipsis))
+        var title_node = b.text(key_of("cdm_yt_title", KEY_NS_YT + 9u64), app.yt_title.to_view(), Style.new().width(Dim.Fill()).text(TextRole.BodyStrong).foreground(ColorToken.OnSurface).wrap(WrapMode.Wrap).max_lines(2u16).text_overflow(TextOverflow.Ellipsis))
         b.child(card, title_node)
         var meta = string()
         if(app.yt_duration.size() > 0u) { meta.append_view("Duration: "); meta.append_string(&app.yt_duration) }
@@ -352,11 +352,13 @@ func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, paren
     // child label key from the parent's id alone, so two buttons sharing an id
     // collide even when their labels differ.
     var kbase = KEY_NS_YT_CARD + sk * 1000000u64
-    var name_w = queue_name_width(b.frame_data.viewport.size.width)
+    var vw = b.frame_data.viewport.size.width
+    var m = queue_metrics(vw)
+    var name_w = queue_name_width(vw)
     var block = b.column(key_of("cdm_pl_card", kbase + 1u64), Style.new().width(Dim.Fill()))
     b.child(parent, block)
 
-    var row = b.row(key_of("cdm_pl_row", kbase + 2u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_QUEUE_ROW_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.SurfaceRaised))
+    var row = b.row(key_of("cdm_pl_row", kbase + 2u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_QUEUE_ROW_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.SurfaceRaised).clip(true))
     b.child(block, row)
 
     var tile = b.row(key_of("cdm_pl_tile", kbase + 3u64), Style.new().width(Dim.Px(UI_TILE_SIZE)).height(Dim.Px(UI_TILE_SIZE)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.SurfaceSunken).radius(Radius.SM))
@@ -364,7 +366,7 @@ func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, paren
     var ti = icon(b, key_of("cdm_pl_tile_icon", kbase + 4u64), IconProps.make(cdm_icon(string_view::make("menu")), "Playlist", Space.SM, ColorToken.OnSurfaceMuted))
     b.child(tile, ti)
 
-    var name_col = b.column(key_of("cdm_pl_name_col", kbase + 5u64), Style.new().width(Dim.Px(name_w)).gap(Space.XXS))
+    var name_col = b.column(key_of("cdm_pl_name_col", kbase + 5u64), Style.new().width(Dim.Px(name_w)).gap(Space.XXS).clip(true))
     b.child(row, name_col)
     var title_row = b.row(key_of("cdm_pl_title_row", kbase + 6u64), Style.new().width(Dim.Fill()).gap(Space.XS).align_items(Align.Center))
     b.child(name_col, title_row)
@@ -378,7 +380,7 @@ func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, paren
     // ellipsizes instead of spilling into the next column at narrow widths.
     var title_w = name_w - 28.0f
     if(title_w < 60.0f) { title_w = 60.0f }
-    var title = b.text(key_of("cdm_pl_name", kbase + 8u64), title_s.to_view(), Style.new().width(Dim.Px(title_w)).text(TextRole.Label).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var title = b.text(key_of("cdm_pl_name", kbase + 8u64), title_s.to_view(), Style.new().width(Dim.Px(title_w)).text(TextRole.Label).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface).wrap(WrapMode.Wrap).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
     b.child(title_row, title)
 
     var is_active = app.yt_pl_container_id.size() > 0u && unsafe(it.id.equals(&app.yt_pl_container_id))
@@ -403,12 +405,12 @@ func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, paren
     meta.append_view(" of ")
     meta.append_uinteger(vid_count as ubigint)
     meta.append_view(" complete")
-    var meta_n = b.text(key_of("cdm_pl_meta", kbase + 11u64), meta.to_view(), Style.new().width(Dim.Px(name_w)).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var meta_n = b.text(key_of("cdm_pl_meta", kbase + 11u64), meta.to_view(), Style.new().width(Dim.Px(name_w)).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).wrap(WrapMode.Wrap).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
     b.child(name_col, meta_n)
 
-    var status_col = b.row(key_of("cdm_pl_status_col", kbase + 12u64), Style.new().width(Dim.Px(UI_COL_STATUS)).align_items(Align.Center))
+    var status_col = b.row(key_of("cdm_pl_status_col", kbase + 12u64), Style.new().width(Dim.Px(m.status)).align_items(Align.Center).clip(true))
     b.child(row, status_col)
-    app.state_pill(b, status_col, key_of("cdm_pl_badge", kbase + 13u64), st, string_view())
+    app.state_pill(b, status_col, key_of("cdm_pl_badge", kbase + 13u64), st, string_view(), m.status)
 
     var total = unsafe(it.total_bytes)
     var down = unsafe(it.downloaded_bytes)
@@ -416,7 +418,7 @@ func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, paren
     var size_sub = string()
     if(total > 0) { size_sub.append_view("of "); var tb = format_bytes(total); size_sub.append_string(&tb) }
     else { size_sub.append_view("unknown size") }
-    app.stat_cell(b, row, key_of("cdm_pl_size", kbase + 14u64), kbase + 14u64, UI_COL_SIZE, size_main.to_view(), size_sub.to_view(), ColorToken.OnSurfaceMuted)
+    app.stat_cell(b, row, key_of("cdm_pl_size", kbase + 14u64), kbase + 14u64, m.size, size_main.to_view(), size_sub.to_view(), ColorToken.OnSurfaceMuted)
 
     var speed = unsafe(it.speed_bytes_per_sec)
     var spd_main = string::make("0 B/s")
@@ -427,12 +429,12 @@ func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, paren
         if(eta.size() > 0u) { spd_sub.append_view("ETA "); spd_sub.append_string(&eta) }
     }
     if(spd_sub.size() == 0u) { spd_sub.append_view("playlist") }
-    app.stat_cell(b, row, key_of("cdm_pl_speed", kbase + 15u64), kbase + 15u64, UI_COL_SPEED, spd_main.to_view(), spd_sub.to_view(), ColorToken.OnSurfaceMuted)
+    app.stat_cell(b, row, key_of("cdm_pl_speed", kbase + 15u64), kbase + 15u64, m.speed, spd_main.to_view(), spd_sub.to_view(), ColorToken.OnSurfaceMuted)
 
     var no_segs = vector<SegView>()
-    app.progress_cell(b, row, key_of("cdm_pl_progress", kbase + 16u64), slot, st, down, total, &no_segs, string_view())
+    app.progress_cell(b, row, key_of("cdm_pl_progress", kbase + 16u64), slot, st, down, total, &no_segs, string_view(), m.progress, false)
 
-    var acts = b.row(key_of("cdm_pl_acts", kbase + 17u64), Style.new().width(Dim.Px(UI_COL_ACTIONS)).gap(Space.XXS).align_items(Align.Center).justify(Justify.End))
+    var acts = b.row(key_of("cdm_pl_acts", kbase + 17u64), Style.new().width(Dim.Px(m.actions)).gap(Space.XXS).align_items(Align.Center).justify(Justify.End))
     b.child(row, acts)
     var menu_btn_tid = slot_test_id(string_view("cdm_pl_menu_btn_"), slot)
     var menu_btn = app.icon_action(b, acts, key_of("cdm_pl_menu_btn", kbase + 18u64), CommandId.make(item_command(slot, ACT_MENU)), string_view::make("more-horizontal"), string_view::make("More"), menu_btn_tid.to_view(), UI_ICON_BTN)
@@ -483,13 +485,13 @@ func (app : &CdmUi) pl_video_row(b : &mut ViewBuilder, parent : NodeId, pv : &Yt
     b.child(name_col, title_row)
     var vic = icon(b, key_of("cdm_plv_icon", key_id + 6u64), IconProps.make(cdm_icon(string_view::make("play")), "Video", Space.SM, ColorToken.OnSurfaceMuted))
     b.child(title_row, vic)
-    var title = b.text(key_of("cdm_plv_title", key_id + 7u64), pv.title.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var title = b.text(key_of("cdm_plv_title", key_id + 7u64), pv.title.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurface).wrap(WrapMode.Wrap).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
     b.child(title_row, title)
     var merge_txt = string()
     if(pv.merge_status.size() > 0u) { merge_txt.append_view("Merge: "); merge_txt.append_string(&pv.merge_status) }
     if(pv.merge_error.size() > 0u) { merge_txt.append_view(" — "); merge_txt.append_string(&pv.merge_error) }
     if(merge_txt.size() > 0u) {
-        var mn = b.text(key_of("cdm_plv_merge", key_id + 8u64), merge_txt.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+        var mn = b.text(key_of("cdm_plv_merge", key_id + 8u64), merge_txt.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).wrap(WrapMode.Wrap).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
         b.child(name_col, mn)
     }
 
