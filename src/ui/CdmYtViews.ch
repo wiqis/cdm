@@ -323,6 +323,24 @@ func (app : &CdmUi) tools_dialog_view(b : &mut ViewBuilder, root : NodeId) {
 }
 
 // ---- playlist card in the queue -----------------------------------------
+// The container renders as a normal queue row (same columns as every other
+// row) followed by indented child rows, so a playlist does not break the
+// table rhythm. Test ids are the UI contract: cdm_pl_toggle, cdm_pl_menu_btn_*,
+// cdm_pl_menu_*, cdm_plv_retry, cdm_plv_open.
+
+func pl_state_tone(state : string_view) : BadgeTone {
+    if(state.equals_view(string_view::make("failed"))) { return BadgeTone.Danger }
+    if(state.equals_view(string_view::make("downloading"))) { return BadgeTone.Primary }
+    if(state.equals_view(string_view::make("done"))) { return BadgeTone.Neutral }
+    return BadgeTone.Neutral
+}
+
+func pl_state_color(state : string_view) : ColorToken {
+    if(state.equals_view(string_view::make("failed"))) { return ColorToken.Danger }
+    if(state.equals_view(string_view::make("downloading"))) { return ColorToken.Primary }
+    if(state.equals_view(string_view::make("done"))) { return ColorToken.Success }
+    return ColorToken.OnSurfaceMuted
+}
 
 func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, parent : NodeId,
                                       it : *mut DownloadItem, slot : u32) {
@@ -332,21 +350,90 @@ func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, paren
     // child label key from the parent's id alone, so two buttons sharing an id
     // collide even when their labels differ.
     var kbase = KEY_NS_YT_CARD + sk * 1000000u64
-    var card = b.column(key_of("cdm_pl_card", kbase + 1u64), Style.new().width(Dim.Fill()).padding_all(Space.SM).gap(Space.XS).background(ColorToken.SurfaceRaised).border(Border{width:1.0f,color:ColorToken.Border}).radius(Radius.MD))
-    b.child(parent, card)
-    var top = b.row(key_of("cdm_pl_top", kbase + 2u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
-    b.child(card, top)
-    var name = b.text(key_of("cdm_pl_name", kbase + 3u64), "YouTube playlist", Style.new().width(Dim.Fill()).text(TextRole.BodyStrong).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
-    b.child(top, name)
-    var stname = format_state(st)
-    var bd = badge(b, key_of("cdm_pl_badge", kbase + 4u64), BadgeProps.make(stname.to_view(), state_badge_tone(st), BadgeSize.Sm, ""))
-    b.child(top, bd)
-    // Card-level overflow menu: a playlist container has no row buttons of its
-    // own, so Remove / Restart / Open folder live here. The destructive items go
-    // through the same confirmation flow as normal rows.
+    var name_w = queue_name_width(b.frame_data.viewport.size.width)
+    var block = b.column(key_of("cdm_pl_card", kbase + 1u64), Style.new().width(Dim.Fill()))
+    b.child(parent, block)
+
+    var row = b.row(key_of("cdm_pl_row", kbase + 2u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_QUEUE_ROW_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.SurfaceRaised))
+    b.child(block, row)
+
+    var tile = b.row(key_of("cdm_pl_tile", kbase + 3u64), Style.new().width(Dim.Px(UI_TILE_SIZE)).height(Dim.Px(UI_TILE_SIZE)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.SurfaceSunken).radius(Radius.SM))
+    b.child(row, tile)
+    var ti = icon(b, key_of("cdm_pl_tile_icon", kbase + 4u64), IconProps.make(cdm_icon(string_view::make("menu")), "Playlist", Space.SM, ColorToken.OnSurfaceMuted))
+    b.child(tile, ti)
+
+    var name_col = b.column(key_of("cdm_pl_name_col", kbase + 5u64), Style.new().width(Dim.Px(name_w)).gap(Space.XXS))
+    b.child(row, name_col)
+    var title_row = b.row(key_of("cdm_pl_title_row", kbase + 6u64), Style.new().width(Dim.Fill()).gap(Space.XS).align_items(Align.Center))
+    b.child(name_col, title_row)
+    var expanded = app.yt_pl_expanded
+    var chev = string_view::make("chevron-right")
+    if(expanded) { chev = string_view::make("chevron-down") }
+    var _tg = app.icon_action(b, title_row, key_of("cdm_pl_toggle", kbase + 7u64), CommandId.make(CMD_PL_TOGGLE), chev, string_view::make("Toggle videos"), string_view::make("cdm_pl_toggle"), UI_ICON_BTN)
+    var title_s = unsafe(it.display_filename())
+    if(title_s.size() == 0u) { title_s = string::make("YouTube playlist") }
+    // Definite width (24 px disclosure + 4 px gap) so the shaper really
+    // ellipsizes instead of spilling into the next column at narrow widths.
+    var title_w = name_w - 28.0f
+    if(title_w < 60.0f) { title_w = 60.0f }
+    var title = b.text(key_of("cdm_pl_name", kbase + 8u64), title_s.to_view(), Style.new().width(Dim.Px(title_w)).text(TextRole.Label).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    b.child(title_row, title)
+
+    var is_active = app.yt_pl_container_id.size() > 0u && unsafe(it.id.equals(&app.yt_pl_container_id))
+    var vid_count : size_t = 0u
+    if(is_active) { vid_count = app.yt_pl_videos.size() }
+    var done_count : size_t = 0u
+    if(is_active) {
+        var di : size_t = 0u
+        while(di < app.yt_pl_videos.size()) {
+            var dv = app.yt_pl_videos.at_ref(di)
+            if(dv.state.equals_view(string_view::make("done"))) { done_count = done_count + 1u }
+            di = di + 1u
+        }
+    }
+    var meta = string()
+    var host = host_of(unsafe(it.url.to_view()))
+    meta.append_view(&host)
+    meta.append_view(" · YouTube · ")
+    meta.append_uinteger(vid_count as ubigint)
+    meta.append_view(" videos · ")
+    meta.append_uinteger(done_count as ubigint)
+    meta.append_view(" of ")
+    meta.append_uinteger(vid_count as ubigint)
+    meta.append_view(" complete")
+    var meta_n = b.text(key_of("cdm_pl_meta", kbase + 11u64), meta.to_view(), Style.new().width(Dim.Px(name_w)).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    b.child(name_col, meta_n)
+
+    var status_col = b.row(key_of("cdm_pl_status_col", kbase + 12u64), Style.new().width(Dim.Px(UI_COL_STATUS)).align_items(Align.Center))
+    b.child(row, status_col)
+    app.state_pill(b, status_col, key_of("cdm_pl_badge", kbase + 13u64), st, string_view())
+
+    var total = unsafe(it.total_bytes)
+    var down = unsafe(it.downloaded_bytes)
+    var size_main = format_bytes(down)
+    var size_sub = string()
+    if(total > 0) { size_sub.append_view("of "); var tb = format_bytes(total); size_sub.append_string(&tb) }
+    else { size_sub.append_view("unknown size") }
+    app.stat_cell(b, row, key_of("cdm_pl_size", kbase + 14u64), kbase + 14u64, UI_COL_SIZE, size_main.to_view(), size_sub.to_view(), ColorToken.OnSurfaceMuted)
+
+    var speed = unsafe(it.speed_bytes_per_sec)
+    var spd_main = string::make("0 B/s")
+    if(speed > 0) { spd_main = format_speed(speed) }
+    var spd_sub = string()
+    if(total > down && speed > 0) {
+        var eta = format_eta(total - down, speed)
+        if(eta.size() > 0u) { spd_sub.append_view("ETA "); spd_sub.append_string(&eta) }
+    }
+    if(spd_sub.size() == 0u) { spd_sub.append_view("playlist") }
+    app.stat_cell(b, row, key_of("cdm_pl_speed", kbase + 15u64), kbase + 15u64, UI_COL_SPEED, spd_main.to_view(), spd_sub.to_view(), ColorToken.OnSurfaceMuted)
+
+    var no_segs = vector<SegView>()
+    app.progress_cell(b, row, key_of("cdm_pl_progress", kbase + 16u64), slot, st, down, total, &no_segs, string_view())
+
+    var acts = b.row(key_of("cdm_pl_acts", kbase + 17u64), Style.new().width(Dim.Px(UI_COL_ACTIONS)).gap(Space.XXS).align_items(Align.Center).justify(Justify.End))
+    b.child(row, acts)
     var menu_btn_tid = slot_test_id(string_view("cdm_pl_menu_btn_"), slot)
-    var menu_btn = button(b, key_of("cdm_pl_menu_btn", kbase + 8u64), ButtonProps.make("More", CommandId.make(item_command(slot, ACT_MENU)), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, menu_btn_tid.to_view()))
-    b.child(top, menu_btn)
+    var menu_btn = app.icon_action(b, acts, key_of("cdm_pl_menu_btn", kbase + 18u64), CommandId.make(item_command(slot, ACT_MENU)), string_view::make("more-horizontal"), string_view::make("More"), menu_btn_tid.to_view(), UI_ICON_BTN)
     if(app.menu_slot == slot) {
         var entries = vector<MenuEntry>()
         var t_folder = menu_action_id(slot, ACT_FOLDER)
@@ -357,77 +444,81 @@ func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, paren
         push_menu_item(&mut entries, "Restart", item_command(slot, ACT_RESTART), false, t_restart.to_view())
         push_menu_item(&mut entries, "Remove", item_command(slot, ACT_REMOVE), true, t_remove.to_view())
         var menu_tid = slot_test_id(string_view("cdm_pl_menu_"), slot)
-        var menu_node = menu(b, key_of("cdm_pl_menu", kbase + 9u64), MenuProps.make(menu_btn, true, entries.as_span(), CommandId.make(CMD_MENU_CLOSE), 0u32, 220.0f, OverlayPlacement.BottomEnd, menu_tid.to_view()))
+        var menu_node = menu(b, key_of("cdm_pl_menu", kbase + 19u64), MenuProps.make(menu_btn, true, entries.as_span(), CommandId.make(CMD_MENU_CLOSE), 0u32, 220.0f, OverlayPlacement.BottomEnd, menu_tid.to_view()))
         // Overlay: hang it off the view root so the queue scroll clip cannot cut
         // off its lower entries (same reason as the row menu).
         b.child(root, menu_node)
     }
 
-    var total = unsafe(it.total_bytes)
-    var down = unsafe(it.downloaded_bytes)
-    var plabel = string()
-    var pct_i = 0
-    if(total > 0) { pct_i = ((down * 100) / total) as int }
-    var pct_s = int_to_string(pct_i)
-    plabel.append_string(&pct_s); plabel.append_view("%")
-    var pb = progress_bar(b, key_of("cdm_pl_progress", kbase + 5u64), ProgressBarProps.make(down as float, total as float, total <= 0, "", plabel.to_view(), true, state_progress_tone(st), UI_PROGRESS_HEIGHT, ""))
-    b.child(card, pb)
-
-    var is_active = app.yt_pl_container_id.size() > 0u && unsafe(it.id.equals(&app.yt_pl_container_id))
-    var vid_count : size_t = 0u
-    if(is_active) { vid_count = app.yt_pl_videos.size() }
-    var count_s = string(); count_s.append_integer(vid_count as bigint)
-    var toggle_label = string::make("Show videos (")
-    toggle_label.append_string(&count_s); toggle_label.append_view(")")
-    if(app.yt_pl_expanded) { toggle_label = string::make("Hide videos") }
-    var tb = button(b, key_of("cdm_pl_toggle", kbase + 6u64), ButtonProps.make(toggle_label.to_view(), CommandId.make(CMD_PL_TOGGLE), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_pl_toggle"))
-    b.child(card, tb)
-
-    if(app.yt_pl_expanded) {
-        var list = b.column(key_of("cdm_pl_list", kbase + 7u64), Style.new().width(Dim.Fill()).gap(Space.XS))
-        b.child(card, list)
+    if(expanded) {
+        var list = b.column(key_of("cdm_pl_list", kbase + 20u64), Style.new().width(Dim.Fill()))
+        b.child(block, list)
         var i : size_t = 0u
         while(i < app.yt_pl_videos.size()) {
             var pv = app.yt_pl_videos.at_ref(i)
-            app.pl_video_row(b, list, pv, kbase + 1000u64 + (i as u64) * 20u64)
+            app.pl_video_row(b, list, pv, kbase + 1000u64 + (i as u64) * 100u64)
             i = i + 1u
         }
     }
 }
 
 func (app : &CdmUi) pl_video_row(b : &mut ViewBuilder, parent : NodeId, pv : &YtPlVideoView, key_id : u64) {
-    var row = b.column(key_of("cdm_plv_row", key_id + 1u64), Style.new().width(Dim.Fill()).padding_all(Space.XS).gap(Space.XXS).background(ColorToken.SurfaceSunken).radius(Radius.SM))
+    var line = b.row(key_of("cdm_plv_line", key_id + 1u64), Style.new().width(Dim.Fill()).height(Dim.Px(1.0f)).background(ColorToken.Border))
+    b.child(parent, line)
+    var row = b.row(key_of("cdm_plv_row", key_id + 2u64), Style.new().width(Dim.Fill()).height(Dim.Px(42.0f)).padding(Insets{left:24.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.Surface))
     b.child(parent, row)
-    var top = b.row(key_of("cdm_plv_top", key_id + 2u64), Style.new().width(Dim.Fill()).gap(Space.XS).align_items(Align.Center))
-    b.child(row, top)
-    var title = b.text(key_of("cdm_plv_title", key_id + 3u64), pv.title.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
-    b.child(top, title)
-    var state_tone = BadgeTone.Neutral
-    if(pv.state.equals_view(string_view::make("failed"))) { state_tone = BadgeTone.Danger }
-    else if(pv.state.equals_view(string_view::make("downloading"))) { state_tone = BadgeTone.Primary }
-    else if(pv.state.equals_view(string_view::make("done"))) { state_tone = BadgeTone.Neutral }
-    var sb = badge(b, key_of("cdm_plv_state", key_id + 4u64), BadgeProps.make(pv.state.to_view(), state_tone, BadgeSize.Sm, ""))
-    b.child(top, sb)
 
-    var pb = progress_bar(b, key_of("cdm_plv_progress", key_id + 5u64), ProgressBarProps.make(pv.progress as float, 100.0f, false, "", "", false, FeedbackTone.Info, 4.0f, ""))
-    b.child(row, pb)
+    var idx = string()
+    var shown = pv.index + 1
+    if(shown < 10) { idx.append('0') }
+    idx.append_integer(shown as bigint)
+    var idx_n = b.text(key_of("cdm_plv_index", key_id + 3u64), idx.to_view(), Style.new().width(Dim.Px(20.0f)).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
+    b.child(row, idx_n)
 
-    var acts = b.row(key_of("cdm_plv_acts", key_id + 6u64), Style.new().width(Dim.Fill()).gap(Space.XS).align_items(Align.Center))
-    b.child(row, acts)
+    var name_col = b.column(key_of("cdm_plv_name_col", key_id + 4u64), Style.new().width(Dim.Fill()).gap(Space.XXS))
+    b.child(row, name_col)
+    var title_row = b.row(key_of("cdm_plv_title_row", key_id + 5u64), Style.new().width(Dim.Fill()).gap(Space.XS).align_items(Align.Center))
+    b.child(name_col, title_row)
+    var vic = icon(b, key_of("cdm_plv_icon", key_id + 6u64), IconProps.make(cdm_icon(string_view::make("play")), "Video", Space.SM, ColorToken.OnSurfaceMuted))
+    b.child(title_row, vic)
+    var title = b.text(key_of("cdm_plv_title", key_id + 7u64), pv.title.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    b.child(title_row, title)
     var merge_txt = string()
     if(pv.merge_status.size() > 0u) { merge_txt.append_view("Merge: "); merge_txt.append_string(&pv.merge_status) }
     if(pv.merge_error.size() > 0u) { merge_txt.append_view(" — "); merge_txt.append_string(&pv.merge_error) }
     if(merge_txt.size() > 0u) {
-        var mn = b.text(key_of("cdm_plv_merge", key_id + 7u64), merge_txt.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
-        b.child(acts, mn)
+        var mn = b.text(key_of("cdm_plv_merge", key_id + 8u64), merge_txt.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+        b.child(name_col, mn)
     }
+
+    var state_row = b.row(key_of("cdm_plv_state_row", key_id + 9u64), Style.new().width(Dim.Px(80.0f)).gap(Space.XS).align_items(Align.Center))
+    b.child(row, state_row)
+    var sdot = b.row(key_of("cdm_plv_dot", key_id + 10u64), Style.new().width(Dim.Px(5.0f)).height(Dim.Px(5.0f)).radius(Radius.Full).background(pl_state_color(pv.state.to_view())))
+    b.child(state_row, sdot)
+    var stext = b.text(key_of("cdm_plv_state", key_id + 11u64), pv.state.to_view(), Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurface).max_lines(1u16))
+    b.child(state_row, stext)
+
+    var prog_col = b.row(key_of("cdm_plv_progress", key_id + 12u64), Style.new().width(Dim.Px(UI_COL_PROGRESS)).gap(Space.SM).align_items(Align.Center))
+    b.child(row, prog_col)
+    var bar_w = UI_COL_PROGRESS - 30.0f - 8.0f
+    var track = b.row(key_of("cdm_plv_track", key_id + 13u64), Style.new().width(Dim.Px(bar_w)).height(Dim.Px(4.0f)).background(ColorToken.SurfaceSunken).radius(Radius.Full))
+    b.child(prog_col, track)
+    var pr = pv.progress as float
+    if(pr < 0.0f) { pr = 0.0f }
+    if(pr > 100.0f) { pr = 100.0f }
+    var fill = b.row(key_of("cdm_plv_fill", key_id + 14u64), Style.new().width(Dim.Px(bar_w * pr / 100.0f)).height(Dim.Fill()).background(pl_state_color(pv.state.to_view())).radius(Radius.Full))
+    b.child(track, fill)
+    var pct = string(); pct.append_integer(pr as bigint); pct.append_view("%")
+    var pct_n = b.text(key_of("cdm_plv_pct", key_id + 15u64), pct.to_view(), Style.new().width(Dim.Px(30.0f)).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
+    b.child(prog_col, pct_n)
+
+    var acts = b.row(key_of("cdm_plv_acts", key_id + 16u64), Style.new().width(Dim.Px(UI_COL_ACTIONS)).gap(Space.XXS).align_items(Align.Center).justify(Justify.End))
+    b.child(row, acts)
     if(pv.state.equals_view(string_view::make("failed")) && pv.index >= 0 && (pv.index as u32) < CMD_PL_ITEM_CAP) {
-        var rb = button(b, key_of("cdm_plv_retry", key_id + 8u64), ButtonProps.make("Retry", CommandId.make(CMD_PL_RETRY_BASE + pv.index as u32), ButtonVariant.Primary, ControlSize.Sm, 0u32, false, false, "cdm_plv_retry"))
-        b.child(acts, rb)
+        var _rb = app.icon_action(b, acts, key_of("cdm_plv_retry", key_id + 17u64), CommandId.make(CMD_PL_RETRY_BASE + pv.index as u32), string_view::make("download"), string_view::make("Retry"), string_view::make("cdm_plv_retry"), UI_ICON_BTN)
     }
     if((pv.merge_status.equals_view(string_view::make("merged")) || pv.state.equals_view(string_view::make("done"))) && pv.index >= 0 && (pv.index as u32) < CMD_PL_ITEM_CAP) {
-        var ob = button(b, key_of("cdm_plv_open", key_id + 9u64), ButtonProps.make("Open", CommandId.make(CMD_PL_OPEN_BASE + pv.index as u32), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_plv_open"))
-        b.child(acts, ob)
+        var _ob = app.icon_action(b, acts, key_of("cdm_plv_open", key_id + 18u64), CommandId.make(CMD_PL_OPEN_BASE + pv.index as u32), string_view::make("file"), string_view::make("Open"), string_view::make("cdm_plv_open"), UI_ICON_BTN)
     }
 }
 

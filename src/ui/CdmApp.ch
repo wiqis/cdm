@@ -32,6 +32,8 @@ const CMD_FILTER_BASE : u32 = 60u32      // 60..64 = All/Active/Done/Failed/Paus
 const CMD_CAT_BASE : u32 = 70u32         // 70 = All, 71..76 = Other..Compressed
 const CMD_TOAST_CLOSE : u32 = 80u32
 const CMD_MENU_CLOSE : u32 = 81u32
+const CMD_RESET_FILTERS : u32 = 82u32
+const CMD_SIDEBAR_SCHEDULER : u32 = 260u32
 const CMD_YT_INFO : u32 = 90u32
 const CMD_TOOLS_INFO : u32 = 91u32
 const CMD_DUPLICATE_BASE : u32 = 95u32   // 95..97 = Rename/Overwrite/Skip
@@ -190,11 +192,27 @@ const YT_POLL_MS : u32 = 250u32
 
 // Kit dimensions with no public token of their own. Named once here instead of
 // repeating literals in the view tree.
-const UI_HEADER_HEIGHT : float = 64.0f
+const UI_HEADER_HEIGHT : float = 52.0f
 const UI_DIALOG_WIDTH_ADD : float = 540.0f
 const UI_DIALOG_WIDTH_SETTINGS : float = 560.0f
 const UI_ROW_SPINNER : float = 14.0f
 const UI_PROGRESS_HEIGHT : float = 8.0f
+
+// Main-window metrics (variant A "Ledger"). Fixed column widths are shared by
+// the table header and every queue row so the labels line up over the data.
+const UI_SIDEBAR_WIDTH : float = 216.0f
+const UI_CONTENT_HEAD_HEIGHT : float = 48.0f
+const UI_TABLE_HEAD_HEIGHT : float = 30.0f
+const UI_QUEUE_ROW_HEIGHT : float = 68.0f
+const UI_STATUS_HEIGHT : float = 30.0f
+const UI_COL_STATUS : float = 104.0f
+const UI_COL_SIZE : float = 112.0f
+const UI_COL_SPEED : float = 118.0f
+const UI_COL_PROGRESS : float = 128.0f
+const UI_COL_ACTIONS : float = 140.0f
+const UI_ROW_GAP : float = 12.0f
+const UI_TILE_SIZE : float = 32.0f
+const UI_ICON_BTN : float = 24.0f
 
 func item_command(slot : u32, action : u32) : u32 {
     return CMD_ITEM_BASE + slot * ACTION_STRIDE + (action % ACTION_STRIDE)
@@ -1752,6 +1770,20 @@ public struct CdmUi {
         else if(id >= CMD_SORT_BASE && id < CMD_SORT_BASE + 3u32) { self.sort_mode = (id - CMD_SORT_BASE) as u8 }
         else if(id >= CMD_FILTER_BASE && id < CMD_FILTER_BASE + 5u32) { self.filter = (id - CMD_FILTER_BASE) as u8 }
         else if(id >= CMD_CAT_BASE && id < CMD_CAT_BASE + 7u32) { self.category_filter = (id - CMD_CAT_BASE) as int - 1 }
+        else if(id == CMD_RESET_FILTERS) {
+            self.filter = 0u8
+            self.category_filter = -1
+            self.search = string()
+            var _c = ctx.set_text(text_input_edit_key(k_search()), string_view(""))
+            ctx.request_view()
+        }
+        else if(id == CMD_SIDEBAR_SCHEDULER) {
+            self.settings.download_scheduler_enabled = !self.settings.download_scheduler_enabled
+            var _saved = save_settings(&self.settings)
+            if(self.settings.download_scheduler_enabled) { self.show_toast(string_view("Scheduler on"), ToastTone.Info, ctx) }
+            else { self.show_toast(string_view("Scheduler off"), ToastTone.Info, ctx) }
+            ctx.request_view()
+        }
     }
 
     public func on_focus(&mut self, k : Key, ctx : &mut UiCtx) {
@@ -1833,6 +1865,9 @@ public struct CdmUi {
 public impl Application for CdmUi {
     public func on_start(&mut self, frame : &FrameInfo, ctx : &mut UiCtx) : Result<Unit,UiError> {
         if(self.theme_dark) { ctx.set_theme_mode(ThemeMode.Dark) } else { ctx.set_theme_mode(ThemeMode.Light) }
+        // The Ledger layout is a compact desktop density: 6/10/14 spacing keeps
+        // the sidebar, table and status bar on the mockup's rhythm.
+        ctx.set_density(Density.Compact)
         self.poll()
         self.last_poll_ms = ctx.now_ms()
         return Result.Ok<Unit,UiError>(Unit{})
