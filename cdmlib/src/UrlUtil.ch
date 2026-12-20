@@ -40,7 +40,7 @@ using std::Option;
         public func display(&self) : string {
             var s = string()
             s.append_string(&self.scheme)
-            var sep = string::make_no_len("://")
+            var sep = unsafe(string::make_no_len("://"))
             s.append_string(&sep)
             s.append_string(&self.host)
             return s
@@ -50,7 +50,7 @@ using std::Option;
     public func parse_url(url_str : string_view) : Option<UrlInfo> {
         var opt = http::URL::parse(&url_str)
         if(opt is Option.Some) {
-            var Some(u) = opt else unreachable
+            var Some(u) = opt else unsafe { unreachable }
             var info = UrlInfo()
             info.scheme = u.scheme.copy()
             info.host = u.host.copy()
@@ -67,7 +67,7 @@ using std::Option;
     public func sanitize_filename(name : string_view) : string {
         var s = string()
         for(var i = 0u; i < name.size(); i++) {
-            var c = name.get(i)
+            var c = name.at(i)
             if(c == '/') {
                 // Keep only the final path segment: reset accumulator.
                 s = string()
@@ -78,7 +78,7 @@ using std::Option;
             }
         }
         if(s.empty()) {
-            s = string::make_no_len("download")
+            s = unsafe(string::make_no_len("download"))
         }
         return s
     }
@@ -87,17 +87,17 @@ using std::Option;
     public func suggested_filename(url_str : string_view) : string {
         var opt = parse_url(url_str)
         if(opt is Option.Some) {
-            var Some(u) = opt else unreachable
+            var Some(u) = opt else unsafe { unreachable }
             var pathv = string_view::make_view(&u.path)
             var text = pathv
-            var idx = pathv.find_last("/")
+            var idx = pathv.find_last_or_npos("/")
             if(idx != std::NPOS && (idx + 1u) <= pathv.size()) {
                 text = pathv.subview(idx + 1u, pathv.size())
             }
             var cleaned = sanitize_filename(text)
             return cleaned
         }
-        return string::make_no_len("download")
+        return unsafe(string::make_no_len("download"))
     }
 
 } // end namespace cdm

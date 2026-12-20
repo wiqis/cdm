@@ -26,6 +26,7 @@ using std::vector;
         var error : string
 
         @constructor func constructor() {
+            unsafe {
             return TaskProgress {
                 total_bytes = -1,
                 downloaded_bytes = 0,
@@ -33,9 +34,11 @@ using std::vector;
                 state = STATE_QUEUED,
                 error = string()
             }
+            }
         }
 
         public func copy(&self) : TaskProgress {
+            unsafe {
             var p = TaskProgress()
             p.total_bytes = self.total_bytes
             p.downloaded_bytes = self.downloaded_bytes
@@ -43,6 +46,7 @@ using std::vector;
             p.state = self.state
             p.error = self.error.copy()
             return p
+            }
         }
     }
 
@@ -79,6 +83,7 @@ using std::vector;
         var proxy_port : int
 
         @constructor func constructor(id_ : string) {
+            unsafe {
             return TaskRuntime {
                 id = id_,
                 info_mutex = mutex(),
@@ -86,7 +91,7 @@ using std::vector;
                 pause_requested = false,
                 cancel_requested = false,
                 running = false,
-                thread = std::concurrent.Thread{ handle : 0 },
+                thread = unsafe(std::concurrent.Thread.from_raw(0)),
                 thread_started = false,
                 segments = vector<SegmentState>(),
                 segmented = false,
@@ -110,6 +115,7 @@ using std::vector;
                 proxy_host = string(),
                 proxy_port = 0
             }
+            }
         }
     }
 
@@ -126,6 +132,7 @@ using std::vector;
         var part_file : string
 
         @constructor func constructor() {
+            unsafe {
             return SegmentState {
                 index = 0,
                 start = 0,
@@ -134,6 +141,7 @@ using std::vector;
                 copied = 0,
                 done = false,
                 part_file = string()
+            }
             }
         }
     }
@@ -153,6 +161,7 @@ using std::vector;
         var copied : i64
 
         @constructor func constructor(rt_ : *mut TaskRuntime, url_ : string_view, dir_ : string_view, filename_ : string_view, index_ : int, start_ : i64, end_ : i64, total_ : i64, copied_ : i64) {
+            unsafe {
             return SegmentJob {
                 rt = rt_,
                 url = string(url_.data(), url_.size()),
@@ -163,6 +172,7 @@ using std::vector;
                 end = end_,
                 total = total_,
                 copied = copied_
+            }
             }
         }
     }
@@ -175,40 +185,51 @@ using std::vector;
         var filename : string
 
         @constructor func constructor(rt_ : *mut TaskRuntime, url_ : string_view, dir_ : string_view, filename_ : string_view) {
+            unsafe {
             return DownloadJob {
                 rt = rt_,
                 url = string(url_.data(), url_.size()),
                 dir = string(dir_.data(), dir_.size()),
                 filename = string(filename_.data(), filename_.size())
             }
+            }
         }
     }
 
     public func now_millis() : i64 {
+        unsafe {
         var st = std::chrono::SystemTime::now()
         return st.as_unix_epoch_nanos() / 1000000
+        }
     }
 
     public func request_pause(rt : *mut TaskRuntime) {
+        unsafe {
         rt.info_mutex.lock()
         rt.pause_requested = true
         rt.info_mutex.unlock()
+        }
     }
 
     public func request_cancel(rt : *mut TaskRuntime) {
+        unsafe {
         rt.info_mutex.lock()
         rt.cancel_requested = true
         rt.pause_requested = false
         rt.info_mutex.unlock()
+        }
     }
 
     public func resume_runtime(rt : *mut TaskRuntime) {
+        unsafe {
         rt.info_mutex.lock()
         rt.pause_requested = false
         rt.info_mutex.unlock()
+        }
     }
 
     public func snapshot_progress_into(rt : *mut TaskRuntime, out : &mut TaskProgress) {
+        unsafe {
         rt.info_mutex.lock()
         out.total_bytes = rt.progress.total_bytes
         out.downloaded_bytes = rt.progress.downloaded_bytes
@@ -216,11 +237,13 @@ using std::vector;
         out.state = rt.progress.state
         out.error = rt.progress.error.copy()
         rt.info_mutex.unlock()
+        }
     }
 
     // Serialize the live segment array under the lock. Returns an empty
     // string when the download is not segmented (no segments vector).
     public func snapshot_segments_json(rt : *mut TaskRuntime) : string {
+        unsafe {
         rt.info_mutex.lock()
         if(rt.segments.empty()) {
             rt.info_mutex.unlock()
@@ -247,79 +270,101 @@ using std::vector;
         out.append(']')
         rt.info_mutex.unlock()
         return out
+        }
     }
 
     // ---- task thread (internals) ----
 
     func locked_set_state(rt : *mut TaskRuntime, state : int) {
+        unsafe {
         rt.info_mutex.lock()
         rt.progress.state = state
         rt.info_mutex.unlock()
+        }
     }
 
     func locked_set_error(rt : *mut TaskRuntime, err : &string) {
+        unsafe {
         rt.info_mutex.lock()
         rt.progress.error = err.copy()
         rt.info_mutex.unlock()
+        }
     }
 
     func locked_set_total(rt : *mut TaskRuntime, total : i64) {
+        unsafe {
         rt.info_mutex.lock()
         rt.progress.total_bytes = total
         rt.info_mutex.unlock()
+        }
     }
 
     func locked_get_downloaded(rt : *mut TaskRuntime) : i64 {
+        unsafe {
         rt.info_mutex.lock()
         var v = rt.progress.downloaded_bytes
         rt.info_mutex.unlock()
         return v
+        }
     }
 
     func locked_get_total(rt : *mut TaskRuntime) : i64 {
+        unsafe {
         rt.info_mutex.lock()
         var v = rt.progress.total_bytes
         rt.info_mutex.unlock()
         return v
+        }
     }
 
     func locked_add_downloaded(rt : *mut TaskRuntime, n : i64) : i64 {
+        unsafe {
         rt.info_mutex.lock()
         rt.progress.downloaded_bytes = rt.progress.downloaded_bytes + n
         var v = rt.progress.downloaded_bytes
         rt.info_mutex.unlock()
         return v
+        }
     }
 
     func locked_set_downloaded(rt : *mut TaskRuntime, n : i64) {
+        unsafe {
         rt.info_mutex.lock()
         rt.progress.downloaded_bytes = n
         rt.info_mutex.unlock()
+        }
     }
 
     func locked_set_speed(rt : *mut TaskRuntime, speed : i64) {
+        unsafe {
         rt.info_mutex.lock()
         rt.progress.speed_bytes_per_sec = speed
         rt.info_mutex.unlock()
+        }
     }
 
     func should_cancel(rt : *mut TaskRuntime) : bool {
+        unsafe {
         rt.info_mutex.lock()
         var v = rt.cancel_requested
         rt.info_mutex.unlock()
         return v
+        }
     }
 
     func should_pause(rt : *mut TaskRuntime) : bool {
+        unsafe {
         rt.info_mutex.lock()
         var v = rt.pause_requested && !rt.cancel_requested
         rt.info_mutex.unlock()
         return v
+        }
     }
 
     // Enforce a per-task speed limit. Bytes flowing through a segment are
     // throttled against rt.speed_limit_kbps (KB/s). Each call block briefly.
     func throttle(rt : *mut TaskRuntime, bytes : i64) {
+        unsafe {
         rt.info_mutex.lock()
         var kbps = rt.speed_limit_kbps
         rt.info_mutex.unlock()
@@ -329,10 +374,12 @@ using std::vector;
         if(budget_ms > 0) {
             std::concurrent.sleep_ms(budget_ms as ulong)
         }
+        }
     }
 
     // Wait until the pause is lifted or the task is cancelled.
     func wait_resume_or_cancel(rt : *mut TaskRuntime) {
+        unsafe {
         while(true) {
             if(should_cancel(rt)) { return }
             rt.info_mutex.lock()
@@ -341,11 +388,13 @@ using std::vector;
             if(!paused) { return }
             std::concurrent.sleep_ms(PAUSE_POLL_MS)
         }
+        }
     }
 
     // Open the output file, truncating on a fresh start or opening in place
     // at `resume_from` for resumable sessions. Ensures parent directory exists.
     func open_output(path : *char, resume_from : i64) : *mut FILE {
+        unsafe {
         // Ensure the parent directory exists (handles deleted dirs between sessions).
         ensure_parent_dir(path)
         if(resume_from <= 0) {
@@ -356,26 +405,30 @@ using std::vector;
             fseek(f, resume_from, SEEK_SET)
         }
         return f
+        }
     }
 
     // Create parent directory of a file path if it doesn't exist.
     public func ensure_parent_dir(path : *char) {
+        unsafe {
         // Find the last '/' in the path.
         var p = string(path)
         var last_slash : usize = 0
         var found = false
         for(var i = 0u; i < p.size(); i++) {
-            if(p.get(i) == '/') { last_slash = i; found = true }
+            if(p.at(i) == '/') { last_slash = i; found = true }
         }
         if(!found || last_slash == 0u) { return }
         var dir = p.substring(0u, last_slash)
-        fs::create_dir_all(dir.data())
+        cdm_create_dir_all(string_view::make_view(&dir))
+        }
     }
 
     // Compute the number of segments for a file of `total` bytes given the
     // configured maximum and the minimum segment size. Returns 0 when the file
     // is too small or unknown.
     public func compute_segment_count(total : i64, max_segments : int, min_size : i64) : int {
+        unsafe {
         if(total <= 0) { return 0 }
         if(max_segments <= 1) { return 0 }
         var per = total / (max_segments as i64)
@@ -387,10 +440,12 @@ using std::vector;
             return n
         }
         return max_segments
+        }
     }
 
     // Split [0, total) into `count` contiguous segments.
     public func build_segments(fname : string_view, count : int, total : i64, part_dir : string_view) : vector<SegmentState> {
+        unsafe {
         var out = vector<SegmentState>()
         if(count <= 0) { return out }
         var base = total / (count as i64)
@@ -412,12 +467,14 @@ using std::vector;
             pos = pos + len
         }
         return out
+        }
     }
 
     // Sum up the current byte counts of all segment part files so a resumed
     // session does not re-download already-written bytes. Updates the runtime
     // segments in place (no vector copy).
     func load_segment_state(rt : *mut TaskRuntime) {
+        unsafe {
         var total_copied : i64 = 0
         rt.info_mutex.lock()
         for(var i = 0u; i < rt.segments.size(); i++) {
@@ -430,18 +487,25 @@ using std::vector;
             rt.progress.downloaded_bytes = total_copied
         }
         rt.info_mutex.unlock()
+        }
     }
 
     // Stream the response body to `ofile`, respecting byte limits, pause and
     // cancel. Returns: 1 complete, 2 paused, 0 error (retryable).
     // When max_bytes >= 0, stops after that many bytes have been written.
     // When written_out != null, updates it with bytes written (for segment progress).
-    func stream_body(rt : *mut TaskRuntime, body : &mut http::Body, ofile : *mut FILE, max_bytes : i64, written_out : *mut i64) : int {
-        var buf : [STREAM_BUF_SIZE]u8
+    func stream_body(rt : *mut TaskRuntime, body : &mut CdBody, ofile : *mut FILE, max_bytes : i64, written_out : *mut i64) : int {
+        unsafe {
+        var buf : [128u * 1024u]u8
         var sample_start = now_millis()
         var sample_bytes : i64 = 0
         var written : i64 = 0
         var consecutive_errors = 0
+        // The body reader returns CD_READ_RETRY every short slice instead of
+        // blocking to a deadline, so the engine owns the overall timeout: a
+        // retry is only tolerated while this deadline has not passed, and any
+        // byte received pushes it forward (slow-but-alive downloads survive).
+        var stall_deadline = now_millis() + body.timeout_ms
 
         while(true) {
             if(should_cancel(rt)) {
@@ -465,19 +529,62 @@ using std::vector;
             }
 
             var n = body.read(&raw mut buf[0], want)
+            if(n == CD_READ_RETRY) {
+                // One short slice elapsed with no data; the connection is still
+                // alive. Poll pause/cancel now instead of waiting for the full
+                // socket timeout, then keep reading until the engine deadline.
+                if(should_cancel(rt)) {
+                    locked_set_state(rt, STATE_CANCELLED)
+                    body.close_socket()
+                    fflush(ofile)
+                    return 0
+                }
+                if(should_pause(rt)) {
+                    locked_set_state(rt, STATE_PAUSED)
+                    body.close_socket()
+                    fflush(ofile)
+                    return 2
+                }
+                if(now_millis() >= stall_deadline) {
+                    fprintf(stderr, "[CDM] stream_body: read timed out\n")
+                    fflush(ofile)
+                    return 0
+                }
+                continue
+            }
             if(n < 0) {
                 consecutive_errors = consecutive_errors + 1
                 fprintf(stderr, "[CDM] stream_body: read error (consecutive=%d)\n", consecutive_errors)
-                // socket error — keep whatever we have; caller will retry
+                // socket error / truncated body — keep whatever we have; caller will retry
                 fflush(ofile)
                 return 0
             }
             if(n == 0) {
+                // End of body. For a bounded read, ending before max_bytes means
+                // the peer truncated the response: that is a failure, not a
+                // successful completion.
+                if(max_bytes >= 0 && written < max_bytes) {
+                    var msg = string::make_no_len("server closed connection early (")
+                    var w_s = string()
+                    w_s.append_integer(written as bigint)
+                    msg.append_string(&w_s)
+                    msg.append('/')
+                    var m_s = string()
+                    m_s.append_integer(max_bytes as bigint)
+                    msg.append_string(&m_s)
+                    msg.append_string(&string::make_no_len(" bytes)"))
+                    locked_set_error(rt, &msg)
+                    fprintf(stderr, "[CDM] stream_body: truncated body\n")
+                    fflush(ofile)
+                    return 0
+                }
                 // clean end of body
                 fflush(ofile)
                 return 1
             }
             consecutive_errors = 0
+            // Data arrived: the peer is alive, so grant a fresh timeout window.
+            stall_deadline = now_millis() + body.timeout_ms
 
             var wrote = fwrite(&raw mut buf[0], 1, n as usize, ofile)
             if(wrote < (n as usize)) {
@@ -508,12 +615,14 @@ using std::vector;
             }
         }
         return 0
+        }
     }
 
     // ---- segment worker threads ----
 
     // Build a segment's dedicated part-file path on the target directory.
     func segment_part_path(dir : string_view, filename : string_view, index : int) : string {
+        unsafe {
         var pf = string(dir.data(), dir.size())
         pf.append('/')
         pf.append_with_len(filename.data(), filename.size())
@@ -524,11 +633,13 @@ using std::vector;
         var ext = string::make_no_len(".part")
         pf.append_with_len(ext.data(), ext.size())
         return pf
+        }
     }
 
     // Copy an already-downloaded segment's byte count (based on its part file
     // size) so a resumed session does not re-download written bytes.
     func segment_copied_from_disk(path : *char, total : i64) : i64 {
+        unsafe {
         var f = fopen(path, "rb")
         if(f == null) { return 0 }
         fseek(f, 0, SEEK_END)
@@ -538,10 +649,12 @@ using std::vector;
         var copied = sz as i64
         if(copied > total) { copied = total }
         return copied
+        }
     }
 
     // Build HttpOptions from TaskRuntime fields.
     func build_http_opts(rt : *mut TaskRuntime) : HttpOptions {
+        unsafe {
         var opts = HttpOptions()
         opts.user_agent = rt.user_agent.copy()
         opts.timeout_secs = rt.connect_timeout
@@ -552,6 +665,7 @@ using std::vector;
         opts.proxy_host = rt.proxy_host.copy()
         opts.proxy_port = rt.proxy_port
         return opts
+        }
     }
 
     // Worker for one byte range. Opens a bounded range request covering exactly
@@ -560,6 +674,7 @@ using std::vector;
     // seg_copied_out, when non-null, is updated with bytes written so the
     // segment's progress is visible in the UI during download.
     func raw_download_segment(rt : *mut TaskRuntime, url : string_view, part_path : *char, start : i64, end : i64, total : i64, copied_in : i64, seg_copied_out : *mut i64) : int {
+        unsafe {
         var resume_from = start + copied_in
         var res = open_download_range(url, resume_from, end, build_http_opts(rt))
         if(res is Result.Err) {
@@ -622,11 +737,13 @@ using std::vector;
             return 1
         }
         return code
+        }
     }
 
     // Thread entry for a segment worker. Publishes the segment's completion
     // back into the runtime (held under the same mutex).
     func segment_entry(arg : *void) : *void {
+        unsafe {
         var job = arg as *mut SegmentJob
         var part = segment_part_path(string_view::make_view(&job.dir),
                                      string_view::make_view(&job.filename), job.index)
@@ -675,10 +792,12 @@ using std::vector;
         }
         delete job
         return null
+        }
     }
 
     // Concatenate the .part files in order into the final output file.
     func assemble_segments(rt : *mut TaskRuntime, dir : *char, filename : *char) : bool {
+        unsafe {
         var dest = string(dir)
         dest.append('/')
         dest.append_char_ptr(filename)
@@ -716,11 +835,13 @@ using std::vector;
         }
         rt.info_mutex.unlock()
         return true
+        }
     }
 
     // The download runner: probe, choose segmented vs single-stream, then
     // download all segments in parallel and assemble.
     public func run_download_task(rt : *mut TaskRuntime, url : string_view, dir : string_view, filename : string_view) {
+        unsafe {
         locked_set_state(rt, STATE_DOWNLOADING)
         var empty_err = string()
         locked_set_error(rt, &empty_err)
@@ -803,7 +924,11 @@ using std::vector;
             var resume_from = locked_get_downloaded(rt)
             var total = locked_get_total(rt)
             if(total > 0 && resume_from >= total) {
-                if(rt.segmented && !rt.segments.empty() && fs::exists(rt.segments.get_ptr(0).part_file.data())) {
+                var seg_part_exists = false
+                if(rt.segmented && !rt.segments.empty()) {
+                    seg_part_exists = cdm_path_exists(string_view::make_view(&rt.segments.get_ptr(0).part_file))
+                }
+                if(seg_part_exists) {
                     if(assemble_segments(rt, dir.data(), filename.data())) {
                         locked_set_state(rt, STATE_DONE)
                         return
@@ -941,7 +1066,7 @@ using std::vector;
                 var cl_opt = rep.headers.get("Content-Length")
                 if(cl_opt is std::Option.Some) {
                     var Some(cl) = cl_opt else unreachable
-                    var clen = parse_content_length(&cl)
+                    var clen = parse_content_length_view(cl)
                     if(clen > 0) {
                         // For a 206 the Content-Length may only cover the
                         // remaining range; keep the original total unless we
@@ -952,7 +1077,7 @@ using std::vector;
                             var cr_opt = rep.headers.get("Content-Range")
                             if(cr_opt is std::Option.Some) {
                                 var Some(cr) = cr_opt else unreachable
-                                var t = parse_content_range_total(&cr)
+                                var t = parse_content_range_total_view(cr)
                                 if(t > 0) { locked_set_total(rt, t) }
                             } else {
                                 locked_set_total(rt, clen)
@@ -1013,8 +1138,8 @@ using std::vector;
                         var final_cmd = string()
                         var j : usize = 0
                         while(j < post_cmd.size()) {
-                            var c = post_cmd.get(j)
-                            if(c == '{' && j + 1u < post_cmd.size() && post_cmd.get(j + 1u) == '}') {
+                            var c = post_cmd.at(j)
+                            if(c == '{' && j + 1u < post_cmd.size() && post_cmd.at(j + 1u) == '}') {
                                 final_cmd.append_string(&path)
                                 j = j + 2u
                             } else {
@@ -1088,7 +1213,11 @@ using std::vector;
             var final_total = locked_get_total(rt)
             var final_dl = locked_get_downloaded(rt)
             if(final_total > 0 && final_dl >= final_total) {
-                if(rt.segmented && !rt.segments.empty() && fs::exists(rt.segments.get_ptr(0).part_file.data())) {
+                var seg_part_exists2 = false
+                if(rt.segmented && !rt.segments.empty()) {
+                    seg_part_exists2 = cdm_path_exists(string_view::make_view(&rt.segments.get_ptr(0).part_file))
+                }
+                if(seg_part_exists2) {
                     if(assemble_segments(rt, dir.data(), filename.data())) {
                         locked_set_state(rt, STATE_DONE)
                         return
@@ -1102,10 +1231,12 @@ using std::vector;
                 locked_set_state(rt, STATE_FAILED)
             }
         }
+        }
     }
 
     // Worker entry point (matches std::concurrent::spawn signature).
     func download_entry(arg : *void) : *void {
+        unsafe {
         var job = arg as *mut DownloadJob
         // Capture the manager pointer up front, while `rt` is guaranteed alive.
         // The app may detach+delete `rt` the moment the download finishes (e.g. the
@@ -1126,10 +1257,12 @@ using std::vector;
         // The job was heap-allocated by the manager; free it here.
         delete job
         return null
+        }
     }
 
     // Spawn the worker thread for a ready-to-run task.
     public func start_task(rt : *mut TaskRuntime, url : string_view, dir : string_view, filename : string_view) : bool {
+        unsafe {
         var job = new DownloadJob(rt, url, dir, filename)
         if(job == null) { return false }
         rt.info_mutex.lock()
@@ -1147,9 +1280,11 @@ using std::vector;
 
         rt.thread = std::concurrent::spawn(download_entry, job as *void)
         return true
+        }
     }
 
     public func join_task(rt : *mut TaskRuntime) {
+        unsafe {
         rt.info_mutex.lock()
         var has = rt.thread_started
         rt.info_mutex.unlock()
@@ -1159,6 +1294,7 @@ using std::vector;
         rt.info_mutex.lock()
         rt.running = false
         rt.info_mutex.unlock()
+        }
     }
 
 } // end namespace cdm

@@ -9,6 +9,7 @@ using std::string_view;
 using std::vector;
 using std::ordered_map;
 using std::mutex;
+using std::Result;
 
     public struct DownloadManager {
         var items_mutex : mutex
@@ -102,6 +103,7 @@ using std::mutex;
         var next_seq : u64
 
         @constructor func constructor() {
+            unsafe {
             var dir = expand_home(string_view::make_no_len(DEFAULT_DOWNLOAD_DIR))
             return DownloadManager {
                 items_mutex = mutex(),
@@ -192,11 +194,14 @@ using std::mutex;
                 use_categories = true,
                 next_seq = 0
             }
+            }
         }
 
         // Configure the global speed limit (KB/s; 0 disables).
         public func set_speed_limit_kbps(&mut self, kbps : i64) {
+            unsafe {
             self.speed_limit_kbps = kbps
+            }
         }
 
         // Destructor: tear down all worker threads before the members (mutex,
@@ -204,7 +209,9 @@ using std::mutex;
         // inside each TaskRuntime would call std::terminate() on destruction.
         @delete
         func delete(&mut self) {
+            unsafe {
             cdm::shutdown(self)
+            }
         }
 
     }
@@ -214,16 +221,19 @@ using std::mutex;
     // runtime is erased — interrupted downloads reported 0 bytes downloaded
     // and auto-resume restarted from scratch instead of from disk.
     func sync_runtime_progress(it : *mut DownloadItem, rt : *mut TaskRuntime) {
+        unsafe {
         rt.info_mutex.lock()
         it.downloaded_bytes = rt.progress.downloaded_bytes
         if(rt.progress.total_bytes > 0) { it.total_bytes = rt.progress.total_bytes }
         it.speed_bytes_per_sec = 0
         rt.info_mutex.unlock()
+        }
     }
 
     // Count of items currently in the DOWNLOADING state (proxies scheduler slots).
     // Must be called with items_mutex held.
     func count_active_locked(dm : &DownloadManager) : int {
+        unsafe {
         var n = 0
         for(var i = 0u; i < dm.items.size(); i++) {
             var it = dm.items.get_ptr(i)
@@ -238,31 +248,38 @@ using std::mutex;
             }
         }
         return n
+        }
     }
 
     func count_active(dm : &mut DownloadManager) : int {
+        unsafe {
         dm.items_mutex.lock()
         var n = count_active_locked(dm)
         dm.items_mutex.unlock()
         return n
+        }
     }
 
     // Look up an index by id, or return items.size(). Public so tests can inspect
 // the underlying queue state directly.
 public func find_item_index(dm : &DownloadManager, id : &string) : usize {
+        unsafe {
         for(var i = 0u; i < dm.items.size(); i++) {
             var it = dm.items.get_ptr(i)
             if(it.id.equals(id)) { return i }
         }
         return dm.items.size()
+        }
     }
 
     // Public helper for tests: locate an item by id and return a pointer into
     // the queue so its state can be simulated directly.
     public func find_item_for_tests(dm : &mut DownloadManager, id : &string) : *mut DownloadItem {
+        unsafe {
         var idx = find_item_index(dm, id)
         if(idx == dm.items.size()) { return null }
         return dm.items.get_ptr(idx)
+        }
     }
 
     // Find the (priority, queue position) of an item, used for scheduling.
@@ -270,6 +287,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
     // Start queued items up to max_concurrent, honoring priority (lower value
     // first) and the original queue order as a tie-breaker.
     public func start_pending(dm : &mut DownloadManager) {
+        unsafe {
         // Periodic progress save for crash recovery.
         periodic_save_progress(dm)
         while(true) {
@@ -335,6 +353,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
                 return
             }
         }
+        }
     }
 
     // Remove a runtime from the map under the lock and return it (caller takes
@@ -344,6 +363,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
     // count_active_locked()/snapshot() (which hold items_mutex while dereferencing
     // runtimes) can never touch a freed TaskRuntime.
     public func detach_runtime(dm : &mut DownloadManager, id : &string) : *mut TaskRuntime {
+        unsafe {
         dm.items_mutex.lock()
         var rtpp = dm.runtimes.get_ptr(id)
         var rt : *mut TaskRuntime = null
@@ -353,21 +373,25 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         }
         dm.items_mutex.unlock()
         return rt
+        }
     }
 
     // Ask whether a file with this exact name already exists in the target
     // directory (used by the duplicate skip/rename policy).
     func output_exists(dm : &DownloadManager, dir : *char, filename : string_view) : bool {
+        unsafe {
         var p = string(dir)
         p.append('/')
         p.append_with_len(filename.data(), filename.size())
-        return fs::exists(p.data())
+        return cdm_path_exists(string_view::make_view(&p))
+        }
     }
 
     // Generate a non-colliding file name in `dir` by appending " (N)" when the
     // base name already exists. Sets item.duplicate_suffix accordingly. Public
     // so the UI can preview names and tests can exercise it.
     public func resolve_duplicate_filename(dm : &DownloadManager, dir : *char, want_name : string_view, item : &mut DownloadItem) {
+        unsafe {
         if(dm.duplicate_action == 1) {
             // overwrite: reuse the name as-is
             item.duplicate_suffix = 0
@@ -389,7 +413,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         var base = string()
         var ext = string()
         var view = want_name
-        var dot = view.find_last(std::string_view("."))
+        var dot = view.find_last_or_npos(std::string_view("."))
         if(dot != std::NPOS && dot > 0) {
             base = string(view.data(), dot)
             ext = string(view.data() + dot, view.size() - dot)
@@ -398,7 +422,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         }
         var n = 1
         while(true) {
-            var candidate = base
+            var candidate = base.copy()
             var nstr = string()
             nstr.append_integer(n as bigint)
             candidate.append_view(" (")
@@ -412,6 +436,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
             }
             n = n + 1
         }
+        }
     }
 
     // Add a new URL to the queue with per-item options, using an explicit id.
@@ -420,13 +445,41 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
     // string when skipped (skip duplicate policy with an existing file). The
     // explicit id lets the app restore a previously persisted queue without
     // renumbering items (which would break resume bookkeeping).
+    // uuid::v4() returns Result<UUID, UuidError> in the current std; callers
+    // only ever want the formatted id string.
+    func cdm_new_uuid() : string {
+        unsafe {
+        var made = uuid::v4()
+        if(made is Result.Ok) {
+            var Ok(u) = made else unsafe { unreachable }
+            return u.to_string()
+        } else {
+            return string()
+        }
+        }
+    }
+
     public func add_task_ex_id(dm : &mut DownloadManager, id : string_view,
                                url_str : string_view, dir_hint : string_view,
                                filename_hint : string_view, priority : int,
                                category : int) : string {
+        return add_task_ex_id_opts(dm, id, url_str, dir_hint, filename_hint,
+                                   priority, category, 0, 0)
+    }
+
+    // Same as add_task_ex_id, plus per-item segment/speed overrides stored on
+    // the item BEFORE start_pending builds its runtime. Setting them after the
+    // task starts is racy: the worker may already have probed and chosen its
+    // segment count. 0 means "use the manager default".
+    public func add_task_ex_id_opts(dm : &mut DownloadManager, id : string_view,
+                                    url_str : string_view, dir_hint : string_view,
+                                    filename_hint : string_view, priority : int,
+                                    category : int, max_segments : int,
+                                    speed_limit_kbps : i64) : string {
+        unsafe {
         var id_copy = string(id.data(), id.size())
         if(id_copy.empty()) {
-            id_copy = uuid::v4().to_string()
+            id_copy = cdm_new_uuid()
         }
         var suggested = suggested_filename(url_str)
         if(filename_hint.size() > 0) {
@@ -440,17 +493,19 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
             resolved_dir = string(dir_hint.data(), dir_hint.size())
         }
         // Normalize: a trailing separator would stack up ("dir//Sub").
-        while(resolved_dir.size() > 1u && resolved_dir.get(resolved_dir.size() - 1u) == '/') {
+        while(resolved_dir.size() > 1u && resolved_dir.at(resolved_dir.size() - 1u) == '/') {
             resolved_dir = resolved_dir.substring(0u, resolved_dir.size() - 1u)
         }
 
         // Ensure the destination directory exists before queueing.
-        var mkres = fs::create_dir_all(resolved_dir.data())
+        cdm_create_dir_all(string_view::make_view(&resolved_dir))
 
         var item = DownloadItem(id_copy.copy(), string(url_str.data(), url_str.size()),
                                 resolved_dir.copy(), suggested.copy())
         item.priority = priority
         item.category = category
+        if(max_segments > 0) { item.max_segments = max_segments }
+        item.speed_limit_kbps = speed_limit_kbps
         // Set creation timestamp for "newest"/"oldest" sorting.
         dm.next_seq = dm.next_seq + 1
         item.created_at = dm.next_seq as i64
@@ -468,6 +523,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         dm.items_mutex.unlock()
         start_pending(dm)
         return id_copy
+        }
     }
 
     // Add a new URL to the queue with per-item options. When dir or filename
@@ -477,14 +533,32 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
     public func add_task_ex(dm : &mut DownloadManager, url_str : string_view,
                             dir_hint : string_view, filename_hint : string_view,
                             priority : int, category : int) : string {
-        var id = uuid::v4().to_string()
+        unsafe {
+        var id = cdm_new_uuid()
         return add_task_ex_id(dm, string_view::make_view(&id), url_str, dir_hint,
                               filename_hint, priority, category)
+        }
+    }
+
+    // Add a new URL with explicit per-item segments/speed overrides (0 = use
+    // the manager defaults). Applied before scheduling, unlike editing after.
+    public func add_task_ex_opts(dm : &mut DownloadManager, url_str : string_view,
+                                 dir_hint : string_view, filename_hint : string_view,
+                                 priority : int, category : int,
+                                 max_segments : int, speed_limit_kbps : i64) : string {
+        unsafe {
+        var id = cdm_new_uuid()
+        return add_task_ex_id_opts(dm, string_view::make_view(&id), url_str,
+                                   dir_hint, filename_hint, priority, category,
+                                   max_segments, speed_limit_kbps)
+        }
     }
 
     // Add a new URL to the queue using defaults (category 0 = none).
     public func add_task(dm : &mut DownloadManager, url_str : string_view) : string {
+        unsafe {
         return add_task_ex(dm, url_str, string_view(), string_view(), 0, 0)
+        }
     }
 
     // Create a "container" item that represents a YouTube playlist / single-video
@@ -496,7 +570,8 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
     public func create_container_item(dm : &mut DownloadManager, card_type : int,
                                       url : string_view, dir : string_view,
                                       name : string_view) : string {
-        var id = uuid::v4().to_string()
+        unsafe {
+        var id = cdm_new_uuid()
         var item = DownloadItem(id.copy(), string(url.data(), url.size()),
                                 string(dir.data(), dir.size()), sanitize_filename(name))
         item.card_type = card_type
@@ -505,6 +580,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         dm.items.push_back(item)
         dm.items_mutex.unlock()
         return id
+        }
     }
 
     // Change a queued/paused item's destination/settings. Returns true when the
@@ -513,6 +589,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
                            dir : string_view, filename : string_view,
                            priority : int, max_segments : int,
                            speed_limit_kbps : i64, category : int) : bool {
+        unsafe {
         dm.items_mutex.lock()
         var idx = find_item_index(dm, id)
         if(idx == dm.items.size()) { dm.items_mutex.unlock(); return false }
@@ -525,7 +602,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         }
         if(dir.size() > 0) {
             it.dir = string(dir.data(), dir.size())
-            fs::create_dir_all(it.dir.data())
+            cdm_create_dir_all(string_view::make_view(&it.dir))
         }
         if(filename.size() > 0) {
             it.filename = sanitize_filename(filename)
@@ -536,6 +613,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         it.category = category
         dm.items_mutex.unlock()
         return true
+        }
     }
 
     // Tag an item with its card type and (optional) parent id. Used by the app
@@ -544,6 +622,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
     // is safe. Returns true when the item was found.
     public func set_item_card_type(dm : &mut DownloadManager, id : string_view,
                                    card_type : int, parent_id : string_view) : bool {
+        unsafe {
         dm.items_mutex.lock()
         var idx = find_item_index(dm, &string(id.data(), id.size()))
         if(idx == dm.items.size()) { dm.items_mutex.unlock(); return false }
@@ -552,12 +631,14 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         it.parent_id = string(parent_id.data(), parent_id.size())
         dm.items_mutex.unlock()
         return true
+        }
     }
 
     // Update a container item's lifecycle state and aggregate progress (used to
     // drive the playlist / single-YT card header from the async poll). Under lock.
     public func set_item_state_progress(dm : &mut DownloadManager, id : string_view,
                                         state : int, downloaded : i64, total : i64) : bool {
+        unsafe {
         dm.items_mutex.lock()
         var idx = find_item_index(dm, &string(id.data(), id.size()))
         if(idx == dm.items.size()) { dm.items_mutex.unlock(); return false }
@@ -567,11 +648,13 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         it.total_bytes = total
         dm.items_mutex.unlock()
         return true
+        }
     }
 
     // Re-queue a failed or cancelled task for another attempt. Clears the error
     // and resets progress so the retry restarts cleanly.
     public func retry_task(dm : &mut DownloadManager, id : &string) : bool {
+        unsafe {
         dm.items_mutex.lock()
         var idx = find_item_index(dm, id)
         if(idx == dm.items.size()) { dm.items_mutex.unlock(); return false }
@@ -602,11 +685,13 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         dm.items_mutex.unlock()
         start_pending(dm)
         return true
+        }
     }
 
     // Change the URL of an existing download. Only allowed for non-running
     // items. Preserves progress so the worker resumes from disk with the new URL.
     public func change_url(dm : &mut DownloadManager, id : &string, new_url : string_view) : bool {
+        unsafe {
         dm.items_mutex.lock()
         var idx = find_item_index(dm, id)
         if(idx == dm.items.size()) { dm.items_mutex.unlock(); return false }
@@ -626,11 +711,13 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         dm.items_mutex.unlock()
         start_pending(dm)
         return true
+        }
     }
 
     // Restart a finished/failed/paused item from scratch: remove partial files,
     // reset progress, and re-queue.
     public func restart_task(dm : &mut DownloadManager, id : &string) : bool {
+        unsafe {
         dm.items_mutex.lock()
         var idx = find_item_index(dm, id)
         if(idx == dm.items.size()) { dm.items_mutex.unlock(); return false }
@@ -679,10 +766,12 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         dm.items_mutex.unlock()
         start_pending(dm)
         return true
+        }
     }
 
     // Pause a task. If it has not started yet it is simply marked paused.
     public func pause_task(dm : &mut DownloadManager, id : &string) {
+        unsafe {
         dm.items_mutex.lock()
         var idx = find_item_index(dm, id)
         if(idx == dm.items.size()) { dm.items_mutex.unlock(); return }
@@ -697,12 +786,14 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
             }
             dm.items_mutex.unlock()
         }
+        }
     }
 
     // Re-queue interrupted downloads (items that were downloading when the app
     // closed). Failed downloads are NOT auto-resumed — the user must manually
     // retry or resume them. Returns how many were re-queued.
     public func poll_auto_resume(dm : &mut DownloadManager) : int {
+        unsafe {
         var requeued = 0
         dm.items_mutex.lock()
         for(var i = 0u; i < dm.items.size(); i++) {
@@ -731,11 +822,13 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         dm.items_mutex.unlock()
         start_pending(dm)
         return requeued
+        }
     }
 
     // Clear finished/cancelled items from the queue. Returns how many were
     // removed.
     public func clear_finished(dm : &mut DownloadManager) : int {
+        unsafe {
         var removed = 0
         dm.items_mutex.lock()
         var i : usize = 0
@@ -752,10 +845,12 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         }
         dm.items_mutex.unlock()
         return removed
+        }
     }
 
     // Resume a paused or queued task.
     public func resume_task(dm : &mut DownloadManager, id : &string) {
+        unsafe {
         dm.items_mutex.lock()
         var idx = find_item_index(dm, id)
         if(idx == dm.items.size()) { dm.items_mutex.unlock(); return }
@@ -776,10 +871,12 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
             dm.items_mutex.unlock()
         }
         start_pending(dm)
+        }
     }
 
     // Cancel a running or queued task.
     public func cancel_task(dm : &mut DownloadManager, id : &string) {
+        unsafe {
         // detach_runtime locks items_mutex internally and removes the runtime
         // from the map; do it before taking the lock ourselves to avoid a
         // nested-lock deadlock.
@@ -810,15 +907,19 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
             }
             dm.items_mutex.unlock()
         }
+        }
     }
 
     // Remove a task from the queue entirely (cancelling it if still active).
     // Optionally also deletes the downloaded file.
     public func remove_task(dm : &mut DownloadManager, id : &string) {
+        unsafe {
         remove_task_file(dm, id, false)
+        }
     }
 
     public func remove_task_file(dm : &mut DownloadManager, id : &string, delete_file : bool) {
+        unsafe {
         dm.items_mutex.lock()
         var idx = find_item_index(dm, id)
         if(idx == dm.items.size()) { dm.items_mutex.unlock(); return }
@@ -854,19 +955,23 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         idx = find_item_index(dm, id)
         if(idx != dm.items.size()) { dm.items.erase(idx) }
         dm.items_mutex.unlock()
+        }
     }
 
     // Convenience wrapper: returns a new vector with all items (deep-copied
     // with live progress merged). Preferred over snapshot_into when a single
     // call-site snapshot is needed (e.g. tests).
     public func snapshot(dm : &mut DownloadManager) : vector<DownloadItem> {
+        unsafe {
         var out = vector<DownloadItem>()
         snapshot_into(dm, &mut out)
         return out
+        }
     }
 
     // Merge live progress into the item list and return an immutable snapshot.
     public func snapshot_into(dm : &mut DownloadManager, out : &mut vector<DownloadItem>) {
+        unsafe {
         out.clear()
         dm.items_mutex.lock()
         for(var i = 0u; i < dm.items.size(); i++) {
@@ -906,6 +1011,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
             out.push_back(copy)
         }
         dm.items_mutex.unlock()
+        }
     }
 
     // ---- Periodic progress persistence (crash recovery) ----
@@ -916,6 +1022,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
     // Atomic: write to .tmp, fsync, rename over the old file.
 
     func periodic_save_progress(dm : &mut DownloadManager) {
+        unsafe {
         dm.items_mutex.lock()
         var now = now_millis()
         var elapsed = now - dm.last_save_millis
@@ -986,11 +1093,13 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         // rename is atomic on POSIX.
         rename(tmp_path.data(), dm.progress_file_path.data())
 
+        }
     }
 
     // Restore progress from a progress.txt file. Called by the app after
     // restore_queue to overlay the latest progress onto restored items.
     public func restore_progress(dm : &mut DownloadManager, path : string_view) : int {
+        unsafe {
         var f = fopen(path.data(), "rb")
         if(f == null) { return 0 }
         var content = string()
@@ -1007,7 +1116,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
         var header_ok = false
         while(pos < content.size()) {
             var start = pos
-            while(pos < content.size() && content.get(pos) != '\n') {
+            while(pos < content.size() && content.at(pos) != '\n') {
                 pos = pos + 1u
             }
             var end = pos
@@ -1020,15 +1129,15 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
             }
             if(line.empty()) { continue }
             // Parse: id\tdownloaded\ttotal\tinterrupted
-            var tab1 = line.find("\t")
+            var tab1 = line.find_or_npos("\t")
             if(tab1 == std::NPOS) { continue }
             var id = line.substring(0u, tab1)
             var rest = line.substring(tab1 + 1u, line.size())
-            var tab2 = rest.find("\t")
+            var tab2 = rest.find_or_npos("\t")
             if(tab2 == std::NPOS) { continue }
             var dl_str = rest.substring(0u, tab2)
             var rest2 = rest.substring(tab2 + 1u, rest.size())
-            var tab3 = rest2.find("\t")
+            var tab3 = rest2.find_or_npos("\t")
             var tot_str : string
             var int_str : string
             if(tab3 == std::NPOS) {
@@ -1060,12 +1169,14 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
             dm.items_mutex.unlock()
         }
         return restored
+        }
     }
 
     // Join and release every worker thread (called on shutdown). Mark any
     // items that were still downloading as interrupted so auto-resume can
     // pick them up on next launch.
     public func shutdown(dm : &mut DownloadManager) {
+        unsafe {
         // Loop until every runtime is gone. A worker finishing its download calls
         // start_pending() (under items_mutex) which may spawn a new worker, so we
         // must re-scan instead of assuming one pass covers everything.
@@ -1106,7 +1217,15 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
                         var rt_p = TaskProgress()
                         snapshot_progress_into(rt, &mut rt_p)
                         var rt_state = rt_p.state
-                        if(it.state == STATE_DOWNLOADING || it.state == STATE_CANCELLED ||
+                        if(rt_state == STATE_DONE) {
+                            // The worker finished but left the persistent item
+                            // state at DOWNLOADING. Adopt the final state so a
+                            // completed file is never persisted as failed and
+                            // never resurrects as "Failed" on the next launch.
+                            it.state = STATE_DONE
+                            it.was_interrupted = false
+                            it.error = string()
+                        } else if(it.state == STATE_DOWNLOADING || it.state == STATE_CANCELLED ||
                             rt_state == STATE_DOWNLOADING || rt_state == STATE_CANCELLED) {
                             it.state = STATE_FAILED
                             it.was_interrupted = true
@@ -1133,6 +1252,7 @@ public func find_item_index(dm : &DownloadManager, id : &string) : usize {
             }
         }
         dm.items_mutex.unlock()
+        }
     }
 
 } // end namespace cdm

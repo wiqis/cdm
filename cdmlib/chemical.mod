@@ -7,7 +7,9 @@ import std
 import core
 import net
 import http
+import tls
 import fs
+import path
 import uuid
 
 import test if test

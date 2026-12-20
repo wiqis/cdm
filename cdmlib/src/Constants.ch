@@ -6,8 +6,8 @@ using std::string;
 using std::string_view;
 using std::Option;
 
-    public const CDM_VERSION : *char = "0.1.0"
-    public const CDM_NAME : *char = "ChemicalDM"
+    public comptime const CDM_VERSION : *char = "0.1.0"
+    public comptime const CDM_NAME : *char = "ChemicalDM"
 
     // Task lifecycle states. Mirrors XDM's int status codes.
     public const STATE_QUEUED : int = 0
@@ -58,32 +58,44 @@ using std::Option;
     public const PROGRESS_SAVE_INTERVAL_MS : i64 = 30000
 
     // Default settings. The "~" prefix is expanded at runtime to $HOME.
-    public const DEFAULT_DOWNLOAD_DIR : *char = "~/Downloads/cdm"
+    public comptime const DEFAULT_DOWNLOAD_DIR : *char = "~/Downloads/cdm"
     public const DEFAULT_MAX_CONCURRENT : int = 3
     public const DEFAULT_MAX_SEGMENTS : int = 4
     public comptime const DEFAULT_MIN_SEGMENT_SIZE : i64 = 256 * 1024
     public const MAX_PART_FILES : usize = 64
 
     // Persistent settings file (relative to $HOME).
-    public const SETTINGS_FILE : *char = ".chemicaldm/config.txt"
+    public comptime const SETTINGS_FILE : *char = ".chemicaldm/config.txt"
 
     // Expand ~ to $HOME at runtime.
     public func expand_home(path : string_view) : string {
-        if(path.size() == 0 || path.get(0) != '~') {
+        if(path.size() == 0 || path.at(0) != '~') {
             var s = string()
             s.append_view(&path)
             return s
         }
         var home = string()
-        var opt = std::get_env(string_view::make_no_len("HOME"))
+        var opt = unsafe(std::get_env(string_view::make_no_len("HOME")))
         if(opt is Option.Some) {
-            var Some(h) = opt else unreachable
+            var Some(h) = opt else unsafe { unreachable }
             home.append_view(&string_view::make_view(&h))
         } else {
             home.append('.')
         }
         home.append_view(&path.subview(1, path.size()))
         return home
+    }
+
+    // fs now takes a borrowed path::Path instead of a C string. These small
+    // wrappers keep the engine's string-based call sites readable.
+    public func cdm_path_exists(p : string_view) : bool {
+        var pb = path::PathBuf.from(p)
+        return fs::exists(&pb.as_path())
+    }
+
+    public func cdm_create_dir_all(p : string_view) {
+        var pb = path::PathBuf.from(p)
+        var _ = fs::create_dir_all(&pb.as_path())
     }
 
     // Parse an i64 from a string view. Returns 0 on failure.
@@ -94,7 +106,7 @@ using std::Option;
         var neg = false
         var started = false
         for(var i = 0u; i < s.size(); i++) {
-            var c = s.get(i)
+            var c = s.at(i)
             if(c == '-' && !started) { neg = true }
             else if(c >= '0' && c <= '9') {
                 val = val * 10 + (c as i64 - '0' as i64)

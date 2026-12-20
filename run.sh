@@ -17,14 +17,19 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 cd "$HERE"
 
-# Locate the compiler binary in the parent (chemical) repo. Prefer the standard
-# developer build dir; fall back to the CI build dir.
+# Locate the compiler binary in the chemical repo. CHEMICAL_ROOT wins when it is
+# set; otherwise try the historical relative layouts and this machine's checkout.
 find_compiler() {
-    for dir in "$HERE/../../../cmake-build-debug" "$HERE/../../../out/build"; do
-        if [ -x "$dir/TCCCompiler" ] || [ -x "$dir/TCCCompiler.exe" ]; then
-            printf '%s' "$dir"
-            return 0
-        fi
+    local roots=()
+    if [ -n "${CHEMICAL_ROOT:-}" ]; then roots+=("$CHEMICAL_ROOT"); fi
+    roots+=("$HERE/../../../" "$HERE/../../../Chemical/chemical" "$HOME/work/Chemical/chemical" "/home/wakaztahir/work/Chemical/chemical")
+    for root in "${roots[@]}"; do
+        for dir in "$root/cmake-build-debug" "$root/out/build"; do
+            if [ -x "$dir/TCCCompiler" ] || [ -x "$dir/TCCCompiler.exe" ]; then
+                printf '%s' "$dir"
+                return 0
+            fi
+        done
     done
     return 1
 }
