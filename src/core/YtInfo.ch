@@ -64,11 +64,11 @@ using std::ordered_map;
         }
 
         public func has_video(&self) : bool {
-            return !self.vcodec.equals_view(string_view::make_no_len("none"))
+            return !self.vcodec.equals_view(string_view::make("none"))
         }
 
         public func has_audio(&self) : bool {
-            return !self.acodec.equals_view(string_view::make_no_len("none"))
+            return !self.acodec.equals_view(string_view::make("none"))
         }
 
         public func is_combined(&self) : bool {
@@ -87,72 +87,82 @@ using std::ordered_map;
         public func quality_label(&self) : string {
             var out = string()
             if(self.is_audio_only()) {
-                out.append_view(string_view::make_no_len("Audio "))
+                out.append_view(string_view::make("Audio "))
                 out.append_string(&self.ext)
+                if(self.acodec.size() > 0u && !self.acodec.equals_view(string_view::make("none"))) {
+                    out.append_view(string_view::make(" · "))
+                    out.append_string(&self.acodec)
+                }
+                if(self.tbr > 0.0) {
+                    out.append(' ')
+                    var br = string(); br.append_integer((self.tbr + 0.5) as bigint)
+                    out.append_string(&br)
+                    out.append_view(string_view::make("kbps"))
+                }
                 return out
             }
             if(self.height > 0) {
                 var h = string()
                 h.append_integer(self.height as bigint)
                 out.append_string(&h)
-                out.append_view(string_view::make_no_len("p"))
+                out.append_view(string_view::make("p"))
             }
             if(self.fps > 30) {
                 out.append(' ')
                 var f = string()
                 f.append_integer(self.fps as bigint)
                 out.append_string(&f)
-                out.append_view(string_view::make_no_len("fps"))
+                out.append_view(string_view::make("fps"))
             }
             if(self.is_video_only()) {
-                out.append_view(string_view::make_no_len(" [no audio]"))
+                out.append_view(string_view::make(" [no audio]"))
             }
             if(self.format_note.size() > 0) {
                 out.append(' ')
                 out.append_string(&self.format_note)
             }
-            out.append_view(string_view::make_no_len(" • "))
+            out.append_view(string_view::make(" • "))
             out.append_string(&self.ext)
             return out
         }
 
         public func to_json(&self) : string {
-            var out = string::make_no_len("{\"format_id\":")
+            var out = string::make("{\"format_id\":")
             out.append_string(&json_string(string_view::make_view(&self.format_id)))
-            out.append_string(&string::make_no_len(",\"ext\":"))
+            out.append_string(&string::make(",\"ext\":"))
             out.append_string(&json_string(string_view::make_view(&self.ext)))
-            out.append_string(&string::make_no_len(",\"height\":"))
+            out.append_string(&string::make(",\"height\":"))
             var hs = string()
             hs.append_integer(self.height as bigint)
             out.append_string(&hs)
-            out.append_string(&string::make_no_len(",\"width\":"))
+            out.append_string(&string::make(",\"width\":"))
             var ws = string()
             ws.append_integer(self.width as bigint)
             out.append_string(&ws)
-            out.append_string(&string::make_no_len(",\"tbr\":"))
+            out.append_string(&string::make(",\"tbr\":"))
             var tbrs = string()
             tbrs.append_double(self.tbr, 1)
             out.append_string(&tbrs)
-            out.append_string(&string::make_no_len(",\"vcodec\":"))
+            out.append_string(&string::make(",\"vcodec\":"))
             out.append_string(&json_string(string_view::make_view(&self.vcodec)))
-            out.append_string(&string::make_no_len(",\"acodec\":"))
+            out.append_string(&string::make(",\"acodec\":"))
             out.append_string(&json_string(string_view::make_view(&self.acodec)))
-            out.append_string(&string::make_no_len(",\"fps\":"))
+            out.append_string(&string::make(",\"fps\":"))
             var fps_s = string()
             fps_s.append_integer(self.fps as bigint)
             out.append_string(&fps_s)
-            out.append_string(&string::make_no_len(",\"format_note\":"))
+            out.append_string(&string::make(",\"format_note\":"))
             out.append_string(&json_string(string_view::make_view(&self.format_note)))
-            out.append_string(&string::make_no_len(",\"label\":"))
+            out.append_string(&string::make(",\"label\":"))
             var label = self.quality_label()
             out.append_string(&json_string(string_view::make_view(&label)))
-            out.append_string(&string::make_no_len(",\"is_combined\":"))
-            if(self.is_combined()) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
-            out.append_string(&string::make_no_len(",\"is_video_only\":"))
-            if(self.is_video_only()) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
-            out.append_string(&string::make_no_len(",\"is_audio_only\":"))
-            if(self.is_audio_only()) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
-            out.append_string(&string::make_no_len(",\"protocol\":"))
+            out.append_string(&string::make(",\"is_combined\":"))
+            if(self.is_combined()) { out.append_string(&string::make("true")) } else { out.append_string(&string::make("false")) }
+            out.append_string(&string::make(",\"is_video_only\":"))
+            if(self.is_video_only()) { out.append_string(&string::make("true")) } else { out.append_string(&string::make("false")) }
+            out.append_string(&string::make(",\"is_audio_only\":"))
+            if(self.is_audio_only()) { out.append_string(&string::make("true")) } else { out.append_string(&string::make("false")) }
+            out.append_string(&string::make(",\"protocol\":"))
             out.append_string(&json_string(string_view::make_view(&self.protocol)))
             out.append('}')
             return out
@@ -195,7 +205,7 @@ using std::ordered_map;
             var best : Option<YtFormat> = Option.None<YtFormat>()
             var best_height = -1
             for(var i = 0u; i < self.formats.size(); i++) {
-                var f = self.formats.get_ptr(i)
+                var f = self.formats.at_ref(i)
                 if(f.is_combined() && f.height > best_height) {
                     best_height = f.height
                     best = Option.Some<YtFormat>(f.copy())
@@ -209,7 +219,7 @@ using std::ordered_map;
             var best : Option<YtFormat> = Option.None<YtFormat>()
             var best_height = -1
             for(var i = 0u; i < self.formats.size(); i++) {
-                var f = self.formats.get_ptr(i)
+                var f = self.formats.at_ref(i)
                 if(f.is_video_only() && f.height > best_height) {
                     best_height = f.height
                     best = Option.Some<YtFormat>(f.copy())
@@ -223,7 +233,7 @@ using std::ordered_map;
             var best : Option<YtFormat> = Option.None<YtFormat>()
             var best_tbr = -1.0
             for(var i = 0u; i < self.formats.size(); i++) {
-                var f = self.formats.get_ptr(i)
+                var f = self.formats.at_ref(i)
                 if(f.is_audio_only() && f.tbr > best_tbr) {
                     best_tbr = f.tbr
                     best = Option.Some<YtFormat>(f.copy())
@@ -233,29 +243,29 @@ using std::ordered_map;
         }
 
         public func to_json(&self) : string {
-            var out = string::make_no_len("{\"id\":")
+            var out = string::make("{\"id\":")
             out.append_string(&json_string(string_view::make_view(&self.id)))
-            out.append_string(&string::make_no_len(",\"title\":"))
+            out.append_string(&string::make(",\"title\":"))
             out.append_string(&json_string(string_view::make_view(&self.title)))
-            out.append_string(&string::make_no_len(",\"duration\":"))
+            out.append_string(&string::make(",\"duration\":"))
             var ds = string()
             ds.append_integer(self.duration as bigint)
             out.append_string(&ds)
-            out.append_string(&string::make_no_len(",\"duration_str\":"))
+            out.append_string(&string::make(",\"duration_str\":"))
             out.append_string(&json_string(string_view::make_view(self.duration_str())))
-            out.append_string(&string::make_no_len(",\"thumbnail\":"))
+            out.append_string(&string::make(",\"thumbnail\":"))
             out.append_string(&json_string(string_view::make_view(&self.thumbnail)))
-            out.append_string(&string::make_no_len(",\"webpage_url\":"))
+            out.append_string(&string::make(",\"webpage_url\":"))
             out.append_string(&json_string(string_view::make_view(&self.webpage_url)))
-            out.append_string(&string::make_no_len(",\"is_playlist\":"))
-            if(self.is_playlist) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+            out.append_string(&string::make(",\"is_playlist\":"))
+            if(self.is_playlist) { out.append_string(&string::make("true")) } else { out.append_string(&string::make("false")) }
             // Formats array.
-            out.append_string(&string::make_no_len(",\"formats\":["))
+            out.append_string(&string::make(",\"formats\":["))
             for(var i = 0u; i < self.formats.size(); i++) {
                 if(i > 0u) { out.append(',') }
-                out.append_string(&self.formats.get_ptr(i).to_json())
+                out.append_string(&self.formats.at_ref(i).to_json())
             }
-            out.append_string(&string::make_no_len("]"))
+            out.append_string(&string::make("]"))
             out.append('}')
             return out
         }
@@ -286,19 +296,19 @@ using std::ordered_map;
         }
 
         public func to_json(&self) : string {
-            var out = string::make_no_len("{\"id\":")
+            var out = string::make("{\"id\":")
             out.append_string(&json_string(string_view::make_view(&self.id)))
-            out.append_string(&string::make_no_len(",\"title\":"))
+            out.append_string(&string::make(",\"title\":"))
             out.append_string(&json_string(string_view::make_view(&self.title)))
-            out.append_string(&string::make_no_len(",\"url\":"))
+            out.append_string(&string::make(",\"url\":"))
             out.append_string(&json_string(string_view::make_view(&self.url)))
-            out.append_string(&string::make_no_len(",\"duration\":"))
+            out.append_string(&string::make(",\"duration\":"))
             var ds = string()
             ds.append_integer(self.duration as bigint)
             out.append_string(&ds)
-            out.append_string(&string::make_no_len(",\"duration_str\":"))
+            out.append_string(&string::make(",\"duration_str\":"))
             out.append_string(&json_string(string_view::make_view(self.duration_str())))
-            out.append_string(&string::make_no_len(",\"index\":"))
+            out.append_string(&string::make(",\"index\":"))
             var is = string()
             is.append_integer(self.index as bigint)
             out.append_string(&is)
@@ -331,24 +341,24 @@ using std::ordered_map;
         }
 
         public func to_json(&self) : string {
-            var out = string::make_no_len("{\"id\":")
+            var out = string::make("{\"id\":")
             out.append_string(&json_string(string_view::make_view(&self.id)))
-            out.append_string(&string::make_no_len(",\"title\":"))
+            out.append_string(&string::make(",\"title\":"))
             out.append_string(&json_string(string_view::make_view(&self.title)))
-            out.append_string(&string::make_no_len(",\"is_playlist\":"))
-            if(self.is_playlist) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
-            out.append_string(&string::make_no_len(",\"entry_count\":"))
+            out.append_string(&string::make(",\"is_playlist\":"))
+            if(self.is_playlist) { out.append_string(&string::make("true")) } else { out.append_string(&string::make("false")) }
+            out.append_string(&string::make(",\"entry_count\":"))
             var cs = string()
             cs.append_integer(self.entry_count() as bigint)
             out.append_string(&cs)
-            out.append_string(&string::make_no_len(",\"webpage_url\":"))
+            out.append_string(&string::make(",\"webpage_url\":"))
             out.append_string(&json_string(string_view::make_view(&self.webpage_url)))
-            out.append_string(&string::make_no_len(",\"entries\":["))
+            out.append_string(&string::make(",\"entries\":["))
             for(var i = 0u; i < self.entries.size(); i++) {
                 if(i > 0u) { out.append(',') }
-                out.append_string(&self.entries.get_ptr(i).to_json())
+                out.append_string(&self.entries.at_ref(i).to_json())
             }
-            out.append_string(&string::make_no_len("]}"))
+            out.append_string(&string::make("]}"))
             return out
         }
     }
@@ -380,32 +390,26 @@ using std::ordered_map;
         var path = ytdlp_resolved_path()
         var args = vector<string>()
         args.push_back(path.copy())
-        args.push_back(string::make_no_len("--dump-json"))
-        args.push_back(string::make_no_len("--no-warnings"))
-        args.push_back(string::make_no_len("--no-playlist"))
-        args.push_back(string(url.data(), url.size()))
+        args.push_back(string::make("--dump-json"))
+        args.push_back(string::make("--no-warnings"))
+        args.push_back(string::make("--no-playlist"))
+        args.push_back(url.to_string())
         var cfg = make_exec_cfg(args)
-        var res = process::execute(cfg)
+        var res = cfg.output()
         if(res is Result.Err) {
-            var Err(e) = res else unreachable
+            var Err(e) = res else unsafe { unreachable }
             return Result.Err<YtVideoInfo, string>(e.message())
         }
-        var Ok(pr) = res else unreachable
-        if(!pr.success) {
-            var err_out = string()
-            for(var i = 0u; i < pr.output.stderr_data.size(); i++) {
-                err_out.append(pr.output.stderr_data.get(i) as char)
-            }
+        var Ok(pr) = res else unsafe { unreachable }
+        if(!pr.success()) {
+            var err_out = proc_bytes_to_string(pr.stderr_bytes())
             if(err_out.empty()) {
-                err_out = string::make_no_len("yt-dlp exited with error")
+                err_out = string::make("yt-dlp exited with error")
             }
             return Result.Err<YtVideoInfo, string>(err_out)
         }
         // Parse stdout JSON.
-        var stdout_str = string()
-        for(var i = 0u; i < pr.output.stdout_data.size(); i++) {
-            stdout_str.append(pr.output.stdout_data.get(i) as char)
-        }
+        var stdout_str = proc_bytes_to_string(pr.stdout_bytes())
         var info = parse_video_json(string_view::make_view(&stdout_str))
         return Result.Ok<YtVideoInfo, string>(info)
     }
@@ -415,30 +419,24 @@ using std::ordered_map;
         var path = ytdlp_resolved_path()
         var args = vector<string>()
         args.push_back(path.copy())
-        args.push_back(string::make_no_len("--dump-json"))
-        args.push_back(string::make_no_len("--no-warnings"))
+        args.push_back(string::make("--dump-json"))
+        args.push_back(string::make("--no-warnings"))
         if(flat) {
-            args.push_back(string::make_no_len("--flat-playlist"))
+            args.push_back(string::make("--flat-playlist"))
         }
-        args.push_back(string(url.data(), url.size()))
+        args.push_back(url.to_string())
         var cfg = make_exec_cfg(args)
-        var res = process::execute(cfg)
+        var res = cfg.output()
         if(res is Result.Err) {
-            var Err(e) = res else unreachable
+            var Err(e) = res else unsafe { unreachable }
             return Result.Err<YtPlaylistInfo, string>(e.message())
         }
-        var Ok(pr) = res else unreachable
-        if(!pr.success) {
-            var err_out = string()
-            for(var i = 0u; i < pr.output.stderr_data.size(); i++) {
-                err_out.append(pr.output.stderr_data.get(i) as char)
-            }
+        var Ok(pr) = res else unsafe { unreachable }
+        if(!pr.success()) {
+            var err_out = proc_bytes_to_string(pr.stderr_bytes())
             return Result.Err<YtPlaylistInfo, string>(err_out)
         }
-        var stdout_str = string()
-        for(var i = 0u; i < pr.output.stdout_data.size(); i++) {
-            stdout_str.append(pr.output.stdout_data.get(i) as char)
-        }
+        var stdout_str = proc_bytes_to_string(pr.stdout_bytes())
         var info = parse_playlist_json(string_view::make_view(&stdout_str))
         return Result.Ok<YtPlaylistInfo, string>(info)
     }
@@ -448,12 +446,12 @@ using std::ordered_map;
     // Parse a single video JSON object into YtVideoInfo.
     public func parse_video_json(json_str : string_view) : YtVideoInfo {
         var info = YtVideoInfo()
-        var parser = JsonParser(256, 1048576)
-        var ph = ASTJsonHandler.make()
-        parser.parse(json_str.data(), json_str.size(), &mut ph)
+        var parsed = json::parse_with_limit(json_str, 1048576)
+        if(parsed is Result.Err) { return info }
+        var Ok(root) = parsed else unsafe { unreachable }
 
-        if(ph.root is JsonValue.Object) {
-            var Object(map) = ph.root else unreachable
+        if(root is JsonValue.Object) {
+            var Object(map) = root else unsafe { unreachable }
             // Extract simple fields.
             info.id = json_get_string_field(&map, "id")
             info.title = json_get_string_field(&map, "title")
@@ -470,27 +468,30 @@ using std::ordered_map;
 
             // Parse formats array.
             var formats_key = string("formats")
-            var formats_vp = map.get_ptr(&formats_key)
-            if(formats_vp != null && formats_vp is JsonValue.Array) {
-                var Array(arr) = *formats_vp else unreachable
-                for(var i = 0u; i < arr.size(); i++) {
-                    var elem = arr.get_ptr(i)
-                    if(elem != null && elem is JsonValue.Object) {
-                        var Object(fmt_map) = *elem else unreachable
-                        var fmt = YtFormat()
-                        fmt.format_id = json_get_string_field(&fmt_map, "format_id")
-                        fmt.ext = json_get_string_field(&fmt_map, "ext")
-                        fmt.vcodec = json_get_string_field(&fmt_map, "vcodec")
-                        fmt.acodec = json_get_string_field(&fmt_map, "acodec")
-                        fmt.protocol = json_get_string_field(&fmt_map, "protocol")
-                        fmt.format_note = json_get_string_field(&fmt_map, "format_note")
-                        fmt.height = json_get_int_field(&fmt_map, "height") as int
-                        fmt.width = json_get_int_field(&fmt_map, "width") as int
-                        fmt.fps = json_get_int_field(&fmt_map, "fps") as int
-                        fmt.filesize = json_get_i64_field(&fmt_map, "filesize")
-                        fmt.filesize_approx = json_get_i64_field(&fmt_map, "filesize_approx")
-                        fmt.tbr = json_get_double_field(&fmt_map, "tbr")
-                        info.formats.push_back(fmt)
+            var formats_opt = map.get(&formats_key)
+            if(formats_opt is Option.Some) {
+                var Some(formats_vp) = formats_opt else unsafe { unreachable }
+                if(formats_vp is JsonValue.Array) {
+                    var Array(arr) = formats_vp else unsafe { unreachable }
+                    for(var i = 0u; i < arr.size(); i++) {
+                        var elem = arr.at_ref(i)
+                        if(elem is JsonValue.Object) {
+                            var Object(fmt_map) = elem else unsafe { unreachable }
+                            var fmt = YtFormat()
+                            fmt.format_id = json_get_string_field(&fmt_map, "format_id")
+                            fmt.ext = json_get_string_field(&fmt_map, "ext")
+                            fmt.vcodec = json_get_string_field(&fmt_map, "vcodec")
+                            fmt.acodec = json_get_string_field(&fmt_map, "acodec")
+                            fmt.protocol = json_get_string_field(&fmt_map, "protocol")
+                            fmt.format_note = json_get_string_field(&fmt_map, "format_note")
+                            fmt.height = json_get_int_field(&fmt_map, "height") as int
+                            fmt.width = json_get_int_field(&fmt_map, "width") as int
+                            fmt.fps = json_get_int_field(&fmt_map, "fps") as int
+                            fmt.filesize = json_get_i64_field(&fmt_map, "filesize")
+                            fmt.filesize_approx = json_get_i64_field(&fmt_map, "filesize_approx")
+                            fmt.tbr = json_get_double_field(&fmt_map, "tbr")
+                            info.formats.push_back(fmt)
+                        }
                     }
                 }
             }
@@ -514,25 +515,26 @@ using std::ordered_map;
         var line_num = 0
         while(pos < json_str.size()) {
             var line_start = pos
-            while(pos < json_str.size() && json_str.get(pos) != '\n') {
+            while(pos < json_str.size() && json_str.at(pos) != '\n') {
                 pos = pos + 1u
             }
             var line_end = pos
             if(pos < json_str.size()) { pos = pos + 1u }  // skip \n
             if(line_end <= line_start) { continue }
             var trimmed_start = line_start
-            while(trimmed_start < line_end && (json_str.get(trimmed_start) == ' ' || json_str.get(trimmed_start) == '\t' || json_str.get(trimmed_start) == '\r')) {
+            while(trimmed_start < line_end && (json_str.at(trimmed_start) == ' ' || json_str.at(trimmed_start) == '\t' || json_str.at(trimmed_start) == '\r')) {
                 trimmed_start = trimmed_start + 1u
             }
             if(trimmed_start >= line_end) { continue }
-            if(json_str.get(trimmed_start) != '{') { continue }
+            if(json_str.at(trimmed_start) != '{') { continue }
 
-            var line_parser = JsonParser(128, 1048576)
-            var line_ph = ASTJsonHandler.make()
-            line_parser.parse(json_str.data() + trimmed_start, line_end - trimmed_start, &mut line_ph)
+            var line_view = json_str.subview(trimmed_start, line_end)
+            var line_parsed = json::parse_with_limit(line_view, 1048576)
+            if(line_parsed is Result.Err) { continue }
+            var Ok(line_root) = line_parsed else unsafe { unreachable }
 
-            if(line_ph.root is JsonValue.Object) {
-                var Object(line_map) = line_ph.root else unreachable
+            if(line_root is JsonValue.Object) {
+                var Object(line_map) = line_root else unsafe { unreachable }
                 var entry = parse_playlist_entry_copy(&line_map)
                 line_num = line_num + 1
                 entry.index = line_num
@@ -551,36 +553,42 @@ using std::ordered_map;
             info.id = ndjson_id.copy()
             info.title = ndjson_title.copy()
             info.webpage_url = ndjson_url.copy()
-            if(info.title.empty()) { info.title = string::make_no_len("Playlist") }
+            if(info.title.empty()) { info.title = string::make("Playlist") }
             return info
         }
 
         // Fall back to a single JSON object (with or without "entries").
-        var parser = JsonParser(256, 1048576)
-        var ph = ASTJsonHandler.make()
-        parser.parse(json_str.data(), json_str.size(), &mut ph)
+        var parsed = json::parse_with_limit(json_str, 1048576)
+        if(parsed is Result.Err) {
+            if(info.title.empty()) { info.title = string::make("Playlist") }
+            return info
+        }
+        var Ok(root) = parsed else unsafe { unreachable }
 
-        if(ph.root is JsonValue.Object) {
-            var Object(map) = ph.root else unreachable
+        if(root is JsonValue.Object) {
+            var Object(map) = root else unsafe { unreachable }
             info.id = json_get_string_field(&map, "id")
             info.title = json_get_string_field(&map, "title")
             info.webpage_url = json_get_string_field(&map, "webpage_url")
 
             // Check for entries array.
             var entries_key = string("entries")
-            var entries_vp = map.get_ptr(&entries_key)
-            if(entries_vp != null && entries_vp is JsonValue.Array) {
-                var Array(arr) = *entries_vp else unreachable
-                for(var i = 0u; i < arr.size(); i++) {
-                    var elem = arr.get_ptr(i)
-                    if(elem != null && elem is JsonValue.Object) {
-                        var Object(entry_map) = *elem else unreachable
-                        var entry = parse_playlist_entry_copy(&entry_map)
-                        entry.index = (i as int) + 1
-                        info.entries.push_back(entry)
+            var entries_opt = map.get(&entries_key)
+            if(entries_opt is Option.Some) {
+                var Some(entries_vp) = entries_opt else unsafe { unreachable }
+                if(entries_vp is JsonValue.Array) {
+                    var Array(arr) = entries_vp else unsafe { unreachable }
+                    for(var i = 0u; i < arr.size(); i++) {
+                        var elem = arr.at_ref(i)
+                        if(elem is JsonValue.Object) {
+                            var Object(entry_map) = elem else unsafe { unreachable }
+                            var entry = parse_playlist_entry_copy(&entry_map)
+                            entry.index = (i as int) + 1
+                            info.entries.push_back(entry)
+                        }
                     }
+                    return info
                 }
-                return info
             }
             // Single-video response used as playlist — treat as 1 entry.
             var entry = YtPlaylistEntry()
@@ -595,7 +603,7 @@ using std::ordered_map;
 
         // If we still don't have a title, try to derive from URL.
         if(info.title.empty()) {
-            info.title = string::make_no_len("Playlist")
+            info.title = string::make("Playlist")
         }
         return info
     }
@@ -606,12 +614,12 @@ using std::ordered_map;
         entry.id = json_get_string_field(m, "id")
         entry.title = json_get_string_field(m, "title")
         if(entry.title.empty()) {
-            entry.title = string::make_no_len("Unknown")
+            entry.title = string::make("Unknown")
         }
         entry.url = json_get_string_field(m, "webpage_url")
         if(entry.url.empty()) {
             if(entry.id.size() > 0) {
-                entry.url = string::make_no_len("https://youtube.com/watch?v=")
+                entry.url = string::make("https://youtube.com/watch?v=")
                 entry.url.append_string(&entry.id)
             }
         }
@@ -622,17 +630,17 @@ using std::ordered_map;
     func parse_playlist_entry(val : JsonValue) : YtPlaylistEntry {
         var entry = YtPlaylistEntry()
         if(val is JsonValue.Object) {
-            var Object(m) = val else unreachable
+            var Object(m) = val else unsafe { unreachable }
             entry.id = json_get_string_field(&m, "id")
             entry.title = json_get_string_field(&m, "title")
             if(entry.title.empty()) {
-                entry.title = string::make_no_len("Unknown")
+                entry.title = string::make("Unknown")
             }
             entry.url = json_get_string_field(&m, "webpage_url")
             if(entry.url.empty()) {
                 // Construct URL from id.
                 if(entry.id.size() > 0) {
-                    entry.url = string::make_no_len("https://youtube.com/watch?v=")
+                    entry.url = string::make("https://youtube.com/watch?v=")
                     entry.url.append_string(&entry.id)
                 }
             }
@@ -642,44 +650,52 @@ using std::ordered_map;
     }
 
     // ---- JSON field extraction helpers using the json library ----
-    // Use map.get() (returns value copy) instead of get_ptr() to avoid
+    // Use map.at() (returns value copy) instead of get_ptr() to avoid
     // dereferencing pointers to destructible structs.
 
-    func json_get_string_field(m : &ordered_map<string, JsonValue>, key : *char) : string {
-        var k = string(key)
-        var vp = m.get_ptr(&k)
-        if(vp != null && vp is JsonValue.String) {
-            var String(v) = *vp else unreachable
-            return v.copy()
+    func json_get_string_field(m : &ordered_map<string, JsonValue>, key : string_view) : string {
+        var k = key.to_string()
+        var vp = m.get(&k)
+        if(vp is Option.Some) {
+            var Some(v) = vp else unsafe { unreachable }
+            if(v is JsonValue.String) {
+                var String(s) = v else unsafe { unreachable }
+                return s.copy()
+            }
         }
         return string()
     }
 
-    func json_get_int_field(m : &ordered_map<string, JsonValue>, key : *char) : i64 {
-        var k = string(key)
-        var vp = m.get_ptr(&k)
-        if(vp != null && vp is JsonValue.Number) {
-            var Number(n) = *vp else unreachable
-            return parse_i64_str(string_view::make_view(&n))
+    func json_get_int_field(m : &ordered_map<string, JsonValue>, key : string_view) : i64 {
+        var k = key.to_string()
+        var vp = m.get(&k)
+        if(vp is Option.Some) {
+            var Some(v) = vp else unsafe { unreachable }
+            if(v is JsonValue.Number) {
+                var Number(n) = v else unsafe { unreachable }
+                return parse_i64_str(n.to_view())
+            }
         }
         return 0
     }
 
-    func json_get_i64_field(m : &ordered_map<string, JsonValue>, key : *char) : i64 {
+    func json_get_i64_field(m : &ordered_map<string, JsonValue>, key : string_view) : i64 {
         return json_get_int_field(m, key)
     }
 
-    func json_get_double_field(m : &ordered_map<string, JsonValue>, key : *char) : double {
-        var k = string(key)
-        var vp = m.get_ptr(&k)
-        if(vp != null && vp is JsonValue.Number) {
-            var Number(n) = *vp else unreachable
+    func json_get_double_field(m : &ordered_map<string, JsonValue>, key : string_view) : double {
+        var k = key.to_string()
+        var vp = m.get(&k)
+        if(vp is Option.Some) {
+            var Some(v) = vp else unsafe { unreachable }
+            if(v is JsonValue.Number) {
+                var Number(n) = v else unsafe { unreachable }
             // Parse the number string as double.
             var val = 0.0
             var div = 1.0
             var in_decimal = false
             for(var i = 0u; i < n.size(); i++) {
-                var c = n.get(i)
+                var c = n.at(i)
                 if(c == '.') {
                     in_decimal = true
                 } else if(c >= '0' && c <= '9') {
@@ -693,6 +709,7 @@ using std::ordered_map;
                 }
             }
             return val
+            }
         }
         return 0.0
     }
@@ -701,7 +718,7 @@ using std::ordered_map;
         var val : i64 = 0
         var neg = false
         for(var i = 0u; i < s.size(); i++) {
-            var c = s.get(i)
+            var c = s.at(i)
             if(c == '-') { neg = true }
             else if(c >= '0' && c <= '9') {
                 val = val * 10 + (c as i64 - '0' as i64)

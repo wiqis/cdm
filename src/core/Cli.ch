@@ -17,7 +17,9 @@ using std::Option;
     public var g_sigint : bool = false
 
     func sigint_handler(sig : int) {
-        g_sigint = true
+        unsafe {
+            g_sigint = true
+        }
     }
 
     public struct CliOptions {
@@ -100,25 +102,28 @@ using std::Option;
 
     // Parse a non-negative integer from a C string. Returns -1 on failure.
     func cli_parse_int(s : *char) : int {
-        var p = s
-        var val = 0
-        var started = false
-        while(*p != 0) {
-            if(*p >= '0' && *p <= '9') {
-                val = val * 10 + (*p as int - '0' as int)
-                started = true
-            } else {
-                return -1
+        unsafe {
+            var p = s
+            var val = 0
+            var started = false
+            while(*p != 0) {
+                if(*p >= '0' && *p <= '9') {
+                    val = val * 10 + (*p as int - '0' as int)
+                    started = true
+                } else {
+                    return -1
+                }
+                p = p + 1
             }
-            p = p + 1
+            if(!started) { return -1 }
+            return val
         }
-        if(!started) { return -1 }
-        return val
     }
 
     // Parse the command line into CliOptions. Returns an error string on
     // failure (null when parsing succeeded).
     public func parse_cli(argc : int, argv : **char, out : &mut CliOptions) : *char {
+      unsafe {
         var i = 1
         while(i < argc) {
             var arg = argv[i]
@@ -251,13 +256,13 @@ using std::Option;
                 i = i + 1
                 if(i >= argc || argv[i] == null) { return "--proxy requires host:port" }
                 var proxy_str = string::make_no_len(argv[i])
-                var colon_pos = proxy_str.find(string_view::make_no_len(":"))
+                var colon_pos = proxy_str.find_or_npos(string_view::make(":"))
                 if(colon_pos == std::NPOS) { return "--proxy format is host:port" }
                 out.proxy_host = proxy_str.substring(0u, colon_pos)
                 var port_str = proxy_str.substring(colon_pos + 1u, proxy_str.size())
                 out.proxy_port = 0
                 for(var pi = 0u; pi < port_str.size(); pi++) {
-                    var pc = port_str.get(pi)
+                    var pc = port_str.at(pi)
                     if(pc >= '0' && pc <= '9') { out.proxy_port = out.proxy_port * 10 + (pc as int - '0' as int) }
                 }
             } else if(h == comptime_fnv1_hash("--export-settings")) {
@@ -277,10 +282,12 @@ using std::Option;
             i = i + 1
         }
         return null
+      }
     }
 
     // Read a batch file: one URL per line, blank lines and # comments skipped.
     func read_batch_urls(path : string_view, out : &mut vector<string>) : bool {
+      unsafe {
         var f = fopen(path.data(), "rb")
         if(f == null) { return false }
         var chunk : [4096u]u8
@@ -295,10 +302,10 @@ using std::Option;
         var line = string()
         var line_started = false
         for(var i = 0u; i < content.size(); i++) {
-            var c = content.get(i)
+            var c = content.at(i)
             if(c == '\n' || c == '\r') {
                 if(line_started) {
-                    if(line.empty() || line.get(0) != '#') {
+                    if(line.empty() || line.at(0) != '#') {
                         out.push_back(line.copy())
                     }
                     line = string()
@@ -309,14 +316,16 @@ using std::Option;
                 line_started = true
             }
         }
-        if(line_started && (line.empty() || line.get(0) != '#')) {
+        if(line_started && (line.empty() || line.at(0) != '#')) {
             out.push_back(line.copy())
         }
         return true
+      }
     }
 
     // Print a one-line progress summary for every item.
     func print_progress(snap : &vector<DownloadItem>, quiet : bool) {
+      unsafe {
         var buf = string()
         for(var i = 0u; i < snap.size(); i++) {
             var it = snap.get_ptr(i)
@@ -325,14 +334,20 @@ using std::Option;
             var line = string()
             line.append_string(&it.id)
             line.append(' ')
-            line.append_string(&format_state(it.state))
+            var st_name = format_state(it.state)
+            line.append_string(&st_name)
             line.append(' ')
-            line.append_string(&format_bytes(it.downloaded_bytes))
-            line.append_string(&string::make_no_len("/"))
-            if(it.total_bytes > 0) { line.append_string(&format_bytes(it.total_bytes)) } else { line.append('#') }
+            var down_fmt = format_bytes(it.downloaded_bytes)
+            line.append_string(&down_fmt)
+            line.append_string(&string::make("/"))
+            if(it.total_bytes > 0) {
+                var total_fmt = format_bytes(it.total_bytes)
+                line.append_string(&total_fmt)
+            } else { line.append('#') }
             line.append(' ')
             if(it.state == STATE_DOWNLOADING) {
-                line.append_string(&format_speed(it.speed_bytes_per_sec))
+                var speed_fmt = format_speed(it.speed_bytes_per_sec)
+                line.append_string(&speed_fmt)
             }
             if(it.error.size() > 0) {
                 line.append(' ')
@@ -345,6 +360,7 @@ using std::Option;
             printf("%s\n", buf.data())
             fflush(null)
         }
+      }
     }
 
     func is_terminal(state : int) : bool {
@@ -377,6 +393,7 @@ using std::Option;
     // Headless runner: add the URLs, schedule them, and block until every task
     // reaches a terminal state. Returns process exit code (0 = all succeeded).
     public func run_headless(opts : &CliOptions) : int {
+      unsafe {
         // Register SIGINT handler for graceful shutdown.
         signal(2, sigint_handler)
 
@@ -502,7 +519,7 @@ using std::Option;
         }
 
         // Make sure the destination directory exists.
-        var mk = fs::create_dir_all(dm.download_dir.data())
+        var mk = cdm_mkdir_raw(dm.download_dir.data())
         // create_dir_all's Result is not actionable here; ignore failures.
 
         var batch = vector<string>()
@@ -522,7 +539,7 @@ using std::Option;
 
         var added : i64 = 0
         for(var i = 0u; i < opts.urls.size(); i++) {
-            var u = opts.urls.get_ref(i)
+            var u = opts.urls.at_ref(i)
             var uv = string_view::make_view(u)
             var fname = string()
             if(i == 0u && opts.output_name.size() > 0u) {
@@ -541,7 +558,7 @@ using std::Option;
             }
         }
         for(var i = 0u; i < batch.size(); i++) {
-            var u = batch.get_ref(i)
+            var u = batch.at_ref(i)
             var uv = string_view::make_view(u)
             var fname = suggested_filename(uv)
             var cat_tag = 0
@@ -606,9 +623,11 @@ using std::Option;
             return 1
         }
         return 0
+      }
     }
 
     func print_help() {
+      unsafe {
         printf("ChemicalDM %s\n", CDM_VERSION)
         printf("\n")
         printf("Usage:\n")
@@ -653,6 +672,7 @@ using std::Option;
         printf("      --yt-max-playlist N  max items from a YouTube playlist\n")
         printf("      --export-settings <path>  export settings to JSON file\n")
         printf("      --import-settings <path>  import settings from JSON file\n")
+      }
     }
 
 } // end namespace cdm

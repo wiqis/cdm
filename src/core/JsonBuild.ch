@@ -12,16 +12,16 @@ using std::vector;
     public func json_escape(s : string_view) : string {
         var out = string()
 
-        var backslash_q = string::make_no_len("\\\"")
-        var backslash_b = string::make_no_len("\\\\")
-        var backslash_n = string::make_no_len("\\n")
-        var backslash_r = string::make_no_len("\\r")
-        var backslash_t = string::make_no_len("\\t")
-        var u00 = string::make_no_len("\\u00")
-        var hexdigits = string::make_no_len("0123456789abcdef")
+        var backslash_q = string::make("\\\"")
+        var backslash_b = string::make("\\\\")
+        var backslash_n = string::make("\\n")
+        var backslash_r = string::make("\\r")
+        var backslash_t = string::make("\\t")
+        var u00 = string::make("\\u00")
+        var hexdigits = string::make("0123456789abcdef")
 
         for(var i = 0u; i < s.size(); i++) {
-            var c = s.get(i)
+            var c = s.at(i)
             if(c == '"') { out.append_string(&backslash_q) }
             else if(c == '\\') { out.append_string(&backslash_b) }
             else if(c == '\n') { out.append_string(&backslash_n) }
@@ -31,8 +31,8 @@ using std::vector;
                 // Four hex digits after "\u": e.g. 0x01 -> \u0001, 0x1F -> \u001F.
                 var u = c as uint
                 out.append_string(&u00)
-                out.append(hexdigits.get(((u >> 4) & 0xF) as uint))
-                out.append(hexdigits.get((u & 0xF) as uint))
+                out.append(hexdigits.at(((u >> 4) & 0xF) as uint))
+                out.append(hexdigits.at((u & 0xF) as uint))
             } else {
                 out.append(c)
             }
@@ -42,7 +42,7 @@ using std::vector;
 
     // Wrap a string in JSON quotes.
     public func json_string(s : string_view) : string {
-        var out = string::make_no_len("\"")
+        var out = string::make("\"")
         out.append_string(&json_escape(s))
         out.append('"')
         return out
@@ -137,7 +137,7 @@ using std::vector;
         var retry_s = json_int(item.retry_count)
         json_kv(&mut out, "retry_count", &retry_s, &mut first)
         var interrupted_s = if(item.was_interrupted) "true" else "false"
-        var interrupted_sv = string::make_no_len(interrupted_s)
+        var interrupted_sv = unsafe(string::make_no_len(interrupted_s))
         json_kv(&mut out, "was_interrupted", &interrupted_sv, &mut first)
         var created_s = json_i64(item.created_at)
         json_kv(&mut out, "created_at", &created_s, &mut first)
@@ -148,14 +148,38 @@ using std::vector;
         return out
     }
 
-    // Serialize the whole queue: { "items": [ ... ] }
-    public func queue_to_json(downloads : &vector<DownloadItem>) : string {
-        var out = string::make_no_len("{\"items\":[")
-        for(var i = 0u; i < downloads.size(); i++) {
+    // Build the full queue state as a JSON document (the old webview bridge's
+    // `state` payload). Kept for headless/test consumers of the wire format.
+    public func state_json(dm : &mut DownloadManager, version : string_view) : string {
+        unsafe {
+        var dir_copy = dm.download_dir.copy()
+        var out = string::make_no_len("{\"download_dir\":")
+        out.append_string(&json_string(string_view::make_view(&dir_copy)))
+        out.append_string(&string::make_no_len(",\"max_concurrent\":"))
+        out.append_integer(dm.max_concurrent as bigint)
+        out.append_string(&string::make_no_len(",\"version\":"))
+        out.append_string(&json_string(version))
+        out.append_string(&string::make_no_len(",\"items\":["))
+        var snap = vector<DownloadItem>()
+        snapshot_into(dm, &mut snap)
+        for(var i = 0u; i < snap.size(); i++) {
             if(i > 0u) { out.append(',') }
-            out.append_string(&item_to_json(&*downloads.get_ptr(i)))
+            var it = snap.get_ptr(i)
+            unsafe { out.append_string(&item_to_json(&*it)) }
         }
         out.append_string(&string::make_no_len("]}"))
+        return out
+        }
+    }
+
+    // Serialize the whole queue: { "items": [ ... ] }
+    public func queue_to_json(downloads : &vector<DownloadItem>) : string {
+        var out = string::make("{\"items\":[")
+        for(var i = 0u; i < downloads.size(); i++) {
+            if(i > 0u) { out.append(',') }
+            out.append_string(&item_to_json(unsafe(&*downloads.get_ptr(i))))
+        }
+        out.append_string(&string::make("]}"))
         return out
     }
 
@@ -163,9 +187,9 @@ using std::vector;
     public func settings_to_json(download_dir : string_view, max_concurrent : int) : string {
         var dir_s = json_string(download_dir)
         var max_s = json_int(max_concurrent)
-        var out = string::make_no_len("{\"download_dir\":")
+        var out = string::make("{\"download_dir\":")
         out.append_string(&dir_s)
-        out.append_string(&string::make_no_len(",\"max_concurrent\":"))
+        out.append_string(&string::make(",\"max_concurrent\":"))
         out.append_string(&max_s)
         out.append('}')
         return out

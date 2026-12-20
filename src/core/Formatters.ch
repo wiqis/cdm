@@ -6,7 +6,7 @@ using std::string;
 
     // 123456789 -> "117.7 MB"
     public func format_bytes(bytes : i64) : string {
-        if(bytes < 0) { return string::make_no_len("?") }
+        if(bytes < 0) { return string::make("?") }
         if(bytes < 1024) {
             var s = string()
             s.append_integer(bytes as bigint)
@@ -16,7 +16,7 @@ using std::string;
         }
 
         var value = bytes as double
-        var units = string::make_no_len("KMGTPE")
+        var units = string::make("KMGTPE")
         var idx = 0
         while(value >= 1024.0 && idx < 5) {
             value = value / 1024.0
@@ -27,7 +27,7 @@ using std::string;
         s.append_double(value, 1)
         s.append(' ')
         // idx counts divisions; the unit index is idx-1 (K at 0 after one /1024).
-        s.append(units.get((idx - 1) as uint))
+        s.append(units.at((idx - 1) as uint))
         s.append('B')
         return s
     }
@@ -36,7 +36,7 @@ using std::string;
     public func format_speed(speed : i64) : string {
         if(speed <= 0) { return string() }
         var s = format_bytes(speed)
-        var suffix = string::make_no_len("/s")
+        var suffix = string::make("/s")
         s.append_string(&suffix)
         return s
     }
@@ -83,24 +83,24 @@ using std::string;
     }
 
     public func format_state(state : int) : string {
-        if(state == STATE_QUEUED) { return string::make_no_len("Queued") }
-        if(state == STATE_DOWNLOADING) { return string::make_no_len("Downloading") }
-        if(state == STATE_PAUSED) { return string::make_no_len("Paused") }
-        if(state == STATE_DONE) { return string::make_no_len("Done") }
-        if(state == STATE_FAILED) { return string::make_no_len("Failed") }
-        if(state == STATE_CANCELLED) { return string::make_no_len("Cancelled") }
-        return string::make_no_len("Unknown")
+        if(state == STATE_QUEUED) { return string::make("Queued") }
+        if(state == STATE_DOWNLOADING) { return string::make("Downloading") }
+        if(state == STATE_PAUSED) { return string::make("Paused") }
+        if(state == STATE_DONE) { return string::make("Done") }
+        if(state == STATE_FAILED) { return string::make("Failed") }
+        if(state == STATE_CANCELLED) { return string::make("Cancelled") }
+        return string::make("Unknown")
     }
 
     // Human readable category name for the UI.
     public func format_category(cat : int) : string {
         var c = cat as Category
-        if(c == Category.Documents) { return string::make_no_len("Documents") }
-        if(c == Category.Programs) { return string::make_no_len("Programs") }
-        if(c == Category.Video) { return string::make_no_len("Video") }
-        if(c == Category.Music) { return string::make_no_len("Music") }
-        if(c == Category.Compressed) { return string::make_no_len("Compressed") }
-        return string::make_no_len("Other")
+        if(c == Category.Documents) { return string::make("Documents") }
+        if(c == Category.Programs) { return string::make("Programs") }
+        if(c == Category.Video) { return string::make("Video") }
+        if(c == Category.Music) { return string::make("Music") }
+        if(c == Category.Compressed) { return string::make("Compressed") }
+        return string::make("Other")
     }
 
 } // end namespace cdm

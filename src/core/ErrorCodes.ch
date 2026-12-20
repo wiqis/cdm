@@ -75,23 +75,23 @@ using std::string_view;
 
     // Map a CdmErrorCode to a user-facing label.
     public func error_code_name(c : CdmErrorCode) : string {
-        if(c == CdmErrorCode.Ok) { return string::make_no_len("ok") }
-        if(c == CdmErrorCode.InvalidUrl) { return string::make_no_len("invalid_url") }
-        if(c == CdmErrorCode.MissingParameter) { return string::make_no_len("missing_parameter") }
-        if(c == CdmErrorCode.InvalidParameter) { return string::make_no_len("invalid_parameter") }
-        if(c == CdmErrorCode.ItemNotFound) { return string::make_no_len("item_not_found") }
-        if(c == CdmErrorCode.DuplicateSkipped) { return string::make_no_len("duplicate_skipped") }
-        if(c == CdmErrorCode.CannotRetryDone) { return string::make_no_len("cannot_retry_done") }
-        if(c == CdmErrorCode.CannotEditRunning) { return string::make_no_len("cannot_edit_running") }
-        if(c == CdmErrorCode.CannotChangeUrlRunning) { return string::make_no_len("cannot_change_url_running") }
-        if(c == CdmErrorCode.CannotRestartRunning) { return string::make_no_len("cannot_restart_running") }
-        if(c == CdmErrorCode.FileError) { return string::make_no_len("file_error") }
-        if(c == CdmErrorCode.NetworkError) { return string::make_no_len("network_error") }
-        if(c == CdmErrorCode.UnknownMethod) { return string::make_no_len("unknown_method") }
-        if(c == CdmErrorCode.JsonParseError) { return string::make_no_len("json_parse_error") }
-        if(c == CdmErrorCode.SettingsSaveFailed) { return string::make_no_len("settings_save_failed") }
-        if(c == CdmErrorCode.SettingsLoadFailed) { return string::make_no_len("settings_load_failed") }
-        return string::make_no_len("unknown")
+        if(c == CdmErrorCode.Ok) { return string::make("ok") }
+        if(c == CdmErrorCode.InvalidUrl) { return string::make("invalid_url") }
+        if(c == CdmErrorCode.MissingParameter) { return string::make("missing_parameter") }
+        if(c == CdmErrorCode.InvalidParameter) { return string::make("invalid_parameter") }
+        if(c == CdmErrorCode.ItemNotFound) { return string::make("item_not_found") }
+        if(c == CdmErrorCode.DuplicateSkipped) { return string::make("duplicate_skipped") }
+        if(c == CdmErrorCode.CannotRetryDone) { return string::make("cannot_retry_done") }
+        if(c == CdmErrorCode.CannotEditRunning) { return string::make("cannot_edit_running") }
+        if(c == CdmErrorCode.CannotChangeUrlRunning) { return string::make("cannot_change_url_running") }
+        if(c == CdmErrorCode.CannotRestartRunning) { return string::make("cannot_restart_running") }
+        if(c == CdmErrorCode.FileError) { return string::make("file_error") }
+        if(c == CdmErrorCode.NetworkError) { return string::make("network_error") }
+        if(c == CdmErrorCode.UnknownMethod) { return string::make("unknown_method") }
+        if(c == CdmErrorCode.JsonParseError) { return string::make("json_parse_error") }
+        if(c == CdmErrorCode.SettingsSaveFailed) { return string::make("settings_save_failed") }
+        if(c == CdmErrorCode.SettingsLoadFailed) { return string::make("settings_load_failed") }
+        return string::make("unknown")
     }
 
 } // end namespace cdm

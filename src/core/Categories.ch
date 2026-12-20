@@ -19,17 +19,17 @@ using std::Option;
         Compressed = 5
     }
 
-    public const CATEGORY_OTHER_DIR : *char = ""
-    public const CATEGORY_DOCS_DIR : *char = "Documents"
-    public const CATEGORY_PROGRAMS_DIR : *char = "Programs"
-    public const CATEGORY_VIDEO_DIR : *char = "Video"
-    public const CATEGORY_MUSIC_DIR : *char = "Music"
-    public const CATEGORY_COMPRESSED_DIR : *char = "Compressed"
+    public comptime const CATEGORY_OTHER_DIR : *char = ""
+    public comptime const CATEGORY_DOCS_DIR : *char = "Documents"
+    public comptime const CATEGORY_PROGRAMS_DIR : *char = "Programs"
+    public comptime const CATEGORY_VIDEO_DIR : *char = "Video"
+    public comptime const CATEGORY_MUSIC_DIR : *char = "Music"
+    public comptime const CATEGORY_COMPRESSED_DIR : *char = "Compressed"
 
     // Lower-case a std::string in place.
     func ascii_lower_inplace(s : &mut string) {
         for(var i = 0u; i < s.size(); i++) {
-            var c = s.get(i)
+            var c = s.at(i)
             if(c >= 'A' && c <= 'Z') {
                 s.set(i, (c + 32) as char)
             }
@@ -37,7 +37,7 @@ using std::Option;
     }
 
     func ascii_lower(v : string_view) : string {
-        var out = string(v.data(), v.size())
+        var out = v.to_string()
         ascii_lower_inplace(&mut out)
         return out
     }
@@ -45,6 +45,7 @@ using std::Option;
     // Map an individual file extension to a category. `ext` is lower-cased by
     // the caller and includes no leading dot.
     func category_for_extension_lower(ext : string_view) : Category {
+      unsafe {
         var h = fnv1_hash_view(&ext)
         switch(h) {
             comptime_fnv1_hash("pdf"), comptime_fnv1_hash("doc"),
@@ -72,6 +73,8 @@ using std::Option;
             comptime_fnv1_hash("dmg"), comptime_fnv1_hash("jar") => { return Category.Compressed }
             default => { return Category.Other }
         }
+    
+      }
     }
 
     // Map an individual file extension to a category.
@@ -85,12 +88,12 @@ using std::Option;
     public func category_from_name(name : string_view) : Category {
         if(name.size() == 0) { return Category.Other }
         var n = ascii_lower(name)
-        if(n.equals_view(string_view::make_no_len("documents"))) { return Category.Documents }
-        if(n.equals_view(string_view::make_no_len("programs"))) { return Category.Programs }
-        if(n.equals_view(string_view::make_no_len("video"))) { return Category.Video }
-        if(n.equals_view(string_view::make_no_len("music"))) { return Category.Music }
-        if(n.equals_view(string_view::make_no_len("compressed"))) { return Category.Compressed }
-        if(n.equals_view(string_view::make_no_len("other"))) { return Category.Other }
+        if(n.equals_view(string_view::make("documents"))) { return Category.Documents }
+        if(n.equals_view(string_view::make("programs"))) { return Category.Programs }
+        if(n.equals_view(string_view::make("video"))) { return Category.Video }
+        if(n.equals_view(string_view::make("music"))) { return Category.Music }
+        if(n.equals_view(string_view::make("compressed"))) { return Category.Compressed }
+        if(n.equals_view(string_view::make("other"))) { return Category.Other }
         return Category.Other
     }
 
@@ -101,13 +104,13 @@ using std::Option;
         var i = 0u
         var last_dot = std::NPOS
         while(i < name.size()) {
-            if(name.get(i) == '.') { last_dot = i }
+            if(name.at(i) == '.') { last_dot = i }
             i = i + 1u
         }
         if(last_dot == std::NPOS) { return out }
         var j = last_dot + 1u
         while(j < name.size()) {
-            out.append(name.get(j))
+            out.append(name.at(j))
             j = j + 1u
         }
         return ascii_lower(string_view::make_view(&out))
@@ -115,12 +118,15 @@ using std::Option;
 
     // Sub-directory name for a category.
     public func category_dir(c : Category) : string {
+      unsafe {
         if(c == Category.Documents) { return string::make_no_len(CATEGORY_DOCS_DIR) }
         if(c == Category.Programs) { return string::make_no_len(CATEGORY_PROGRAMS_DIR) }
         if(c == Category.Video) { return string::make_no_len(CATEGORY_VIDEO_DIR) }
         if(c == Category.Music) { return string::make_no_len(CATEGORY_MUSIC_DIR) }
         if(c == Category.Compressed) { return string::make_no_len(CATEGORY_COMPRESSED_DIR) }
         return string::make_no_len(CATEGORY_OTHER_DIR)
+    
+      }
     }
 
     // Classify a suggested filename and return the categorized destination
@@ -129,7 +135,7 @@ using std::Option;
         var ext = extension_of(filename)
         var cat = category_for_extension_lower(string_view::make_view(&ext))
         var sub = category_dir(cat)
-        var out = string(root.data(), root.size())
+        var out = root.to_string()
         if(sub.size() > 0) {
             out.append('/')
             out.append_string(&sub)

@@ -10,6 +10,7 @@ public namespace cdm {
 using std::string;
 using std::string_view;
 using std::vector;
+using std::Result;
 using std::Option;
 using std::pair;
 using std::ordered_map;
@@ -109,7 +110,7 @@ using std::ordered_map;
 
         @constructor func constructor() {
             return CdmSettings {
-                download_dir = expand_home(string_view::make_no_len(DEFAULT_DOWNLOAD_DIR)),
+                download_dir = expand_home(unsafe(string_view::make_no_len(DEFAULT_DOWNLOAD_DIR))),
                 max_concurrent = DEFAULT_MAX_CONCURRENT,
                 max_segments = DEFAULT_MAX_SEGMENTS,
                 min_segment_size = DEFAULT_MIN_SEGMENT_SIZE,
@@ -149,15 +150,15 @@ using std::ordered_map;
                 notifications_enabled = true,
                 language = string(),
                 max_history = 1000,
-                theme = string::make_no_len("auto"),
+                theme = string::make("auto"),
                 yt_output_template = string(),
                 yt_audio_format = string(),
                 yt_audio_quality = 0,
                 yt_recode_video = string(),
-                yt_merge_output_format = string::make_no_len("mp4"),
+                yt_merge_output_format = string::make("mp4"),
                 yt_write_subs = false,
                 yt_write_auto_subs = false,
-                yt_sub_langs = string::make_no_len("en"),
+                yt_sub_langs = string::make("en"),
                 yt_embed_subs = false,
                 yt_convert_subs = string(),
                 yt_embed_metadata = true,
@@ -203,9 +204,10 @@ using std::ordered_map;
         // overridden it. Other category = "" (no sub folder => download root).
         public func category_folder(&self, c : Category) : string {
             var key = category_key(c)
-            var cached = string()
-            if(self.category_dirs.find(&key, &mut cached)) {
-                return cached
+            var cached = self.category_dirs.get(&key)
+            if(cached is Option.Some) {
+                var Some(v) = cached else unsafe { unreachable }
+                return v.copy()
             }
             return category_default_dir(c)
         }
@@ -225,42 +227,45 @@ using std::ordered_map;
 
     // Stable key used for per-category directory override persistence.
     func category_key(c : Category) : string {
-        if(c == Category.Documents) { return string::make_no_len("documents") }
-        if(c == Category.Programs) { return string::make_no_len("programs") }
-        if(c == Category.Video) { return string::make_no_len("video") }
-        if(c == Category.Music) { return string::make_no_len("music") }
-        if(c == Category.Compressed) { return string::make_no_len("compressed") }
-        return string::make_no_len("other")
+        if(c == Category.Documents) { return string::make("documents") }
+        if(c == Category.Programs) { return string::make("programs") }
+        if(c == Category.Video) { return string::make("video") }
+        if(c == Category.Music) { return string::make("music") }
+        if(c == Category.Compressed) { return string::make("compressed") }
+        return string::make("other")
     }
 
     func category_default_dir(c : Category) : string {
+      unsafe {
         if(c == Category.Documents) { return string::make_no_len(CATEGORY_DOCS_DIR) }
         if(c == Category.Programs) { return string::make_no_len(CATEGORY_PROGRAMS_DIR) }
         if(c == Category.Video) { return string::make_no_len(CATEGORY_VIDEO_DIR) }
         if(c == Category.Music) { return string::make_no_len(CATEGORY_MUSIC_DIR) }
         if(c == Category.Compressed) { return string::make_no_len(CATEGORY_COMPRESSED_DIR) }
         return string()
+    
+      }
     }
 
 func settings_dir() : string {
     // Allow isolating the config directory (used by tests). When unset, the
     // standard $HOME/.chemicaldm location is used.
-    var cfg_env = std::get_env(string_view::make_no_len("CDM_CONFIG_DIR"))
+    var cfg_env = std::get_env(string_view::make("CDM_CONFIG_DIR"))
     if(cfg_env is Option.Some) {
-        var Some(cd) = cfg_env else unreachable
+        var Some(cd) = cfg_env else unsafe { unreachable }
         return cd.copy()
     }
     var home = string()
-    var opt = std::get_env(string_view::make_no_len("HOME"))
+    var opt = std::get_env(string_view::make("HOME"))
     if(opt is Option.Some) {
-        var Some(h) = opt else unreachable
+        var Some(h) = opt else unsafe { unreachable }
         home = h.copy()
     } else {
-        home = string::make_no_len(".")
+        home = string::make(".")
     }
     var path = home.copy()
     path.append('/')
-    var fn = string::make_no_len(".chemicaldm")
+    var fn = string::make(".chemicaldm")
     path.append_string(&fn)
     return path
 }
@@ -269,7 +274,7 @@ func settings_dir() : string {
         var dir = settings_dir()
         var path = dir.copy()
         path.append('/')
-        var fn = string::make_no_len("config.txt")
+        var fn = string::make("config.txt")
         path.append_string(&fn)
         return path
     }
@@ -277,13 +282,10 @@ func settings_dir() : string {
     // Save settings to disk. Returns true on success.
     public func save_settings(s : &CdmSettings) : bool {
         var dir = settings_dir()
-        var mk = fs::create_dir_all(dir.data())
+        var mk = cdm_mkdir_raw(dir.data())
         // Result is not actionable here.
 
         var path = settings_file()
-        var f = fopen(path.data(), "wb")
-        if(f == null) { return false }
-
         var out = string()
         out.append_view("downloadFolder:")
         out.append_string(&s.download_dir)
@@ -354,17 +356,18 @@ func settings_dir() : string {
         out.append_view("categoryCompressed:")
         out.append_string(&cmp_v)
         out.append_view("\n")
-        // Network fields.
-        if(s.user_agent.size() > 0) { out.append_view("userAgent:"); out.append_string(&s.user_agent); out.append_view("\n") }
-        if(s.cookie_file.size() > 0) { out.append_view("cookieFile:"); out.append_string(&s.cookie_file); out.append_view("\n") }
+        // Network fields. Written even when empty so clearing a field in the
+        // UI actually clears it on disk instead of resurrecting the old value.
+        out.append_view("userAgent:"); out.append_string(&s.user_agent); out.append_view("\n")
+        out.append_view("cookieFile:"); out.append_string(&s.cookie_file); out.append_view("\n")
         out.append_view("verifySsl:")
         if(s.verify_ssl) { out.append_view("true\n") } else { out.append_view("false\n") }
         out.append_view("connectTimeout:")
         out.append_integer(s.connect_timeout as bigint)
         out.append_view("\n")
-        if(s.max_download_size > 0) { out.append_view("maxDownloadSize:"); out.append_integer(s.max_download_size as bigint); out.append_view("\n") }
-        if(s.min_disk_space_mb > 0) { out.append_view("minDiskSpaceMb:"); out.append_integer(s.min_disk_space_mb as bigint); out.append_view("\n") }
-        if(s.post_download_cmd.size() > 0) { out.append_view("postDownloadCmd:"); out.append_string(&s.post_download_cmd); out.append_view("\n") }
+        out.append_view("maxDownloadSize:"); out.append_integer(s.max_download_size as bigint); out.append_view("\n")
+        out.append_view("minDiskSpaceMb:"); out.append_integer(s.min_disk_space_mb as bigint); out.append_view("\n")
+        out.append_view("postDownloadCmd:"); out.append_string(&s.post_download_cmd); out.append_view("\n")
         if(s.referer_header.size() > 0) { out.append_view("refererHeader:"); out.append_string(&s.referer_header); out.append_view("\n") }
         if(s.auth_header.size() > 0) { out.append_view("authHeader:"); out.append_string(&s.auth_header); out.append_view("\n") }
         out.append_view("forceIpv4:")
@@ -379,13 +382,13 @@ func settings_dir() : string {
         out.append_view("maxHistory:")
         out.append_integer(s.max_history as bigint)
         out.append_view("\n")
-        if(s.theme.size() > 0) { out.append_view("theme:"); out.append_string(&s.theme); out.append_view("\n") }
+        out.append_view("theme:"); out.append_string(&s.theme); out.append_view("\n")
         // YouTube fields.
-        if(s.yt_quality.size() > 0) { out.append_view("ytQuality:"); out.append_string(&s.yt_quality); out.append_view("\n") }
-        if(s.yt_format.size() > 0) { out.append_view("ytFormat:"); out.append_string(&s.yt_format); out.append_view("\n") }
+        out.append_view("ytQuality:"); out.append_string(&s.yt_quality); out.append_view("\n")
+        out.append_view("ytFormat:"); out.append_string(&s.yt_format); out.append_view("\n")
         out.append_view("ytAudioOnly:")
         if(s.yt_audio_only) { out.append_view("true\n") } else { out.append_view("false\n") }
-        if(s.yt_max_playlist_items > 0) { out.append_view("ytMaxPlaylistItems:"); out.append_integer(s.yt_max_playlist_items as bigint); out.append_view("\n") }
+        out.append_view("ytMaxPlaylistItems:"); out.append_integer(s.yt_max_playlist_items as bigint); out.append_view("\n")
         if(s.yt_output_template.size() > 0) { out.append_view("ytOutputTemplate:"); out.append_string(&s.yt_output_template); out.append_view("\n") }
         if(s.yt_audio_format.size() > 0) { out.append_view("ytAudioFormat:"); out.append_string(&s.yt_audio_format); out.append_view("\n") }
         if(s.yt_audio_quality > 0) { out.append_view("ytAudioQuality:"); out.append_integer(s.yt_audio_quality as bigint); out.append_view("\n") }
@@ -396,7 +399,7 @@ func settings_dir() : string {
         if(s.yt_sub_langs.size() > 0) { out.append_view("ytSubLangs:"); out.append_string(&s.yt_sub_langs); out.append_view("\n") }
         if(s.yt_embed_subs) { out.append_view("ytEmbedSubs:true\n") }
         if(s.yt_convert_subs.size() > 0) { out.append_view("ytConvertSubs:"); out.append_string(&s.yt_convert_subs); out.append_view("\n") }
-        if(s.yt_embed_metadata) { out.append_view("ytEmbedMetadata:true\n") }
+        if(s.yt_embed_metadata) { out.append_view("ytEmbedMetadata:true\n") } else { out.append_view("ytEmbedMetadata:false\n") }
         if(s.yt_embed_thumbnail) { out.append_view("ytEmbedThumbnail:true\n") }
         if(s.yt_write_description) { out.append_view("ytWriteDescription:true\n") }
         if(s.yt_write_info_json) { out.append_view("ytWriteInfoJson:true\n") }
@@ -407,7 +410,7 @@ func settings_dir() : string {
         if(s.yt_playlist_start > 0) { out.append_view("ytPlaylistStart:"); out.append_integer(s.yt_playlist_start as bigint); out.append_view("\n") }
         if(s.yt_playlist_end > 0) { out.append_view("ytPlaylistEnd:"); out.append_integer(s.yt_playlist_end as bigint); out.append_view("\n") }
         if(s.yt_playlist_items.size() > 0) { out.append_view("ytPlaylistItems:"); out.append_string(&s.yt_playlist_items); out.append_view("\n") }
-        if(s.yt_proxy.size() > 0) { out.append_view("ytProxy:"); out.append_string(&s.yt_proxy); out.append_view("\n") }
+        out.append_view("ytProxy:"); out.append_string(&s.yt_proxy); out.append_view("\n")
         if(s.yt_geo_bypass) { out.append_view("ytGeoBypass:true\n") }
         if(s.yt_geo_bypass_country.size() > 0) { out.append_view("ytGeoBypassCountry:"); out.append_string(&s.yt_geo_bypass_country); out.append_view("\n") }
         if(s.yt_extractor_retries != 3) { out.append_view("ytExtractorRetries:"); out.append_integer(s.yt_extractor_retries as bigint); out.append_view("\n") }
@@ -431,30 +434,39 @@ func settings_dir() : string {
         if(s.auto_rename_duplicates) { out.append_view("autoRenameDuplicates:true\n") }
         if(s.move_completed_to.size() > 0) { out.append_view("moveCompletedTo:"); out.append_string(&s.move_completed_to); out.append_view("\n") }
         if(s.clipboard_monitor) { out.append_view("clipboardMonitor:true\n") }
+        out.append_view("schedulerEnabled:")
+        if(s.download_scheduler_enabled) { out.append_view("true\n") } else { out.append_view("false\n") }
+        out.append_view("schedulerStart:"); out.append_string(&s.download_scheduler_start); out.append_view("\n")
+        out.append_view("schedulerEnd:"); out.append_string(&s.download_scheduler_end); out.append_view("\n")
 
+      unsafe {
+        var f = fopen(path.data(), "wb")
+        if(f == null) { return false }
         var wrote = fwrite(out.data() as *mut u8, 1, out.size(), f)
         fclose(f)
         return wrote == out.size()
+      }
     }
 
     // Return the override for a category, or an empty string when the category
     // still uses its built-in default (so the writer can persist only diffs).
     func category_folder_for_write(s : &CdmSettings, c : Category) : string {
         var key = category_key(c)
-        var cached = string()
-        if(s.category_dirs.find(&key, &mut cached)) {
-            return cached
+        var cached = s.category_dirs.get(&key)
+        if(cached is Option.Some) {
+            var Some(v) = cached else unsafe { unreachable }
+            return v.copy()
         }
         return string()
     }
 
     func read_line(content : &string, pos : &mut usize) : string {
         var start = *pos
-        while(*pos < content.size() && content.get(*pos) != '\n') {
+        while(*pos < content.size() && content.at(*pos) != '\n') {
             *pos = *pos + 1u
         }
         var end = *pos
-        if(end > start && end > 0u && content.get(end - 1u) == '\r') { end = end - 1u }
+        if(end > start && end > 0u && content.at(end - 1u) == '\r') { end = end - 1u }
         if(*pos < content.size()) { *pos = *pos + 1u }  // skip newline
         return content.substring(start, end)
     }
@@ -465,25 +477,28 @@ func settings_dir() : string {
 
     // Parse a non-negative integer from a C string. Returns -1 on failure.
     public func parse_int_opt(s : *char) : int {
-        var p = s
-        var val = 0
-        var started = false
-        while(*p != 0) {
-            if(*p >= '0' && *p <= '9') {
-                val = val * 10 + (*p as int - '0' as int)
-                started = true
-            } else {
-                return -1
+        unsafe {
+            var p = s
+            var val = 0
+            var started = false
+            while(*p != 0) {
+                if(*p >= '0' && *p <= '9') {
+                    val = val * 10 + (*p as int - '0' as int)
+                    started = true
+                } else {
+                    return -1
+                }
+                p = p + 1
             }
-            p = p + 1
+            if(!started) { return -1 }
+            return val
         }
-        if(!started) { return -1 }
-        return val
     }
 
     // Load settings from disk. Returns false when no settings exist yet.
     public func load_settings(out : *mut CdmSettings) : bool {
         var path = settings_file()
+      unsafe {
         var f = fopen(path.data(), "rb")
         if(f == null) { return false }
 
@@ -499,8 +514,11 @@ func settings_dir() : string {
         var pos : usize = 0
         while(pos < content.size()) {
             var line = read_line(&content, &mut pos)
-            if(line.empty() || line.get(0) == '#') { continue }
-            var colon = line.find_last(std::string_view::make_no_len(":"))
+            if(line.empty() || line.at(0) == '#') { continue }
+            // Keys never contain ":", so split on the FIRST colon. Splitting on
+            // the last one truncated values that contain ":" (URLs, proxy specs,
+            // auth headers, post-download commands).
+            var colon = line.find_or_npos(std::string_view::make(":"))
             if(colon == std::NPOS) { continue }
             var key = line.substring(0u, colon)
             var val = line.substring(colon + 1u, line.size())
@@ -517,7 +535,7 @@ func settings_dir() : string {
             }
             else if(kh == comptime_fnv1_hash("minSegmentSize")) {
                 var n = parse_int_opt(val.data())
-                if(n > 0) { out.min_segment_size = n as i64 }
+                if(n >= 0) { out.min_segment_size = n as i64 }
             }
             else if(kh == comptime_fnv1_hash("speedLimit")) {
                 var n = parse_int_opt(val.data())
@@ -552,19 +570,19 @@ func settings_dir() : string {
             }
             else if(kh == comptime_fnv1_hash("temporaryFolder")) { out.temporary_folder = val.copy() }
             else if(kh == comptime_fnv1_hash("categoryDocuments")) {
-                out.category_dirs.insert(string::make_no_len("documents"), val.copy())
+                if(!val.empty()) { out.category_dirs.insert(string::make("documents"), val.copy()) }
             }
             else if(kh == comptime_fnv1_hash("categoryMusic")) {
-                out.category_dirs.insert(string::make_no_len("music"), val.copy())
+                if(!val.empty()) { out.category_dirs.insert(string::make("music"), val.copy()) }
             }
             else if(kh == comptime_fnv1_hash("categoryVideos")) {
-                out.category_dirs.insert(string::make_no_len("video"), val.copy())
+                if(!val.empty()) { out.category_dirs.insert(string::make("video"), val.copy()) }
             }
             else if(kh == comptime_fnv1_hash("categoryPrograms")) {
-                out.category_dirs.insert(string::make_no_len("programs"), val.copy())
+                if(!val.empty()) { out.category_dirs.insert(string::make("programs"), val.copy()) }
             }
             else if(kh == comptime_fnv1_hash("categoryCompressed")) {
-                out.category_dirs.insert(string::make_no_len("compressed"), val.copy())
+                if(!val.empty()) { out.category_dirs.insert(string::make("compressed"), val.copy()) }
             }
             else if(kh == comptime_fnv1_hash("userAgent")) { out.user_agent = val.copy() }
             else if(kh == comptime_fnv1_hash("cookieFile")) { out.cookie_file = val.copy() }
@@ -595,8 +613,70 @@ func settings_dir() : string {
             else if(kh == comptime_fnv1_hash("forceIpv6")) { out.force_ipv6 = parse_bool(&val) }
             else if(kh == comptime_fnv1_hash("filenameTemplate")) { out.filename_template = val.copy() }
             else if(kh == comptime_fnv1_hash("checksum")) { out.checksum = val.copy() }
+            else if(kh == comptime_fnv1_hash("theme")) { out.theme = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytProxy")) { out.yt_proxy = val.copy() }
+            // Fields below are written by save_settings but used to be dropped
+            // on load, so the GUI silently reverted them on the next launch.
+            else if(kh == comptime_fnv1_hash("refererHeader")) { out.referer_header = val.copy() }
+            else if(kh == comptime_fnv1_hash("authHeader")) { out.auth_header = val.copy() }
+            else if(kh == comptime_fnv1_hash("forceIpv4")) { out.force_ipv4 = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("forceIpv6")) { out.force_ipv6 = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("filenameTemplate")) { out.filename_template = val.copy() }
+            else if(kh == comptime_fnv1_hash("checksum")) { out.checksum = val.copy() }
+            else if(kh == comptime_fnv1_hash("notificationsEnabled")) { out.notifications_enabled = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("language")) { out.language = val.copy() }
+            else if(kh == comptime_fnv1_hash("maxHistory")) {
+                var n = parse_int_opt(val.data())
+                if(n >= 0) { out.max_history = n }
+            }
+            else if(kh == comptime_fnv1_hash("ytOutputTemplate")) { out.yt_output_template = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytAudioFormat")) { out.yt_audio_format = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytAudioQuality")) { var n = parse_int_opt(val.data()); if(n >= 0) { out.yt_audio_quality = n } }
+            else if(kh == comptime_fnv1_hash("ytRecodeVideo")) { out.yt_recode_video = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytMergeOutputFormat")) { out.yt_merge_output_format = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytWriteSubs")) { out.yt_write_subs = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytWriteAutoSubs")) { out.yt_write_auto_subs = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytSubLangs")) { out.yt_sub_langs = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytEmbedSubs")) { out.yt_embed_subs = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytConvertSubs")) { out.yt_convert_subs = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytEmbedMetadata")) { out.yt_embed_metadata = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytEmbedThumbnail")) { out.yt_embed_thumbnail = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytWriteDescription")) { out.yt_write_description = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytWriteInfoJson")) { out.yt_write_info_json = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytWriteComments")) { out.yt_write_comments = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytRestrictFilenames")) { out.yt_restrict_filenames = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytTrimFilenames")) { var n = parse_int_opt(val.data()); if(n >= 0) { out.yt_trim_filenames = n } }
+            else if(kh == comptime_fnv1_hash("ytNoOverwrites")) { out.yt_no_overwrites = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytPlaylistStart")) { var n = parse_int_opt(val.data()); if(n >= 0) { out.yt_playlist_start = n } }
+            else if(kh == comptime_fnv1_hash("ytPlaylistEnd")) { var n = parse_int_opt(val.data()); if(n >= 0) { out.yt_playlist_end = n } }
+            else if(kh == comptime_fnv1_hash("ytPlaylistItems")) { out.yt_playlist_items = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytGeoBypass")) { out.yt_geo_bypass = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytGeoBypassCountry")) { out.yt_geo_bypass_country = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytExtractorRetries")) { var n = parse_int_opt(val.data()); if(n >= 0) { out.yt_extractor_retries = n } }
+            else if(kh == comptime_fnv1_hash("ytSocketTimeout")) { var n = parse_int_opt(val.data()); if(n >= 0) { out.yt_socket_timeout = n } }
+            else if(kh == comptime_fnv1_hash("ytUsername")) { out.yt_username = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytPassword")) { out.yt_password = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytNetrc")) { out.yt_netrc = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytExecCmd")) { out.yt_exec_cmd = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytFfmpegLocation")) { out.yt_ffmpeg_location = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytRemoveSponsorblock")) { out.yt_remove_sponsorblock = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytSponsorblockMark")) { out.yt_sponsorblock_mark = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytSourceAddress")) { out.yt_source_address = val.copy() }
+            else if(kh == comptime_fnv1_hash("ytLegacyServerConnect")) { out.yt_legacy_server_connect = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ytNoCheckCertificates")) { out.yt_no_check_certificates = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("ffmpegVideoCodec")) { out.ffmpeg_video_codec = val.copy() }
+            else if(kh == comptime_fnv1_hash("ffmpegAudioCodec")) { out.ffmpeg_audio_codec = val.copy() }
+            else if(kh == comptime_fnv1_hash("ffmpegAudioBitrate")) { out.ffmpeg_audio_bitrate = val.copy() }
+            else if(kh == comptime_fnv1_hash("bandwidthLimitPer")) { var n = parse_i64_from_view(string_view::make_view(&val)); if(n >= 0) { out.bandwidth_limit_per = n } }
+            else if(kh == comptime_fnv1_hash("autoRenameDuplicates")) { out.auto_rename_duplicates = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("moveCompletedTo")) { out.move_completed_to = val.copy() }
+            else if(kh == comptime_fnv1_hash("clipboardMonitor")) { out.clipboard_monitor = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("schedulerEnabled")) { out.download_scheduler_enabled = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("schedulerStart")) { out.download_scheduler_start = val.copy() }
+            else if(kh == comptime_fnv1_hash("schedulerEnd")) { out.download_scheduler_end = val.copy() }
         }
         return true
+      }
     }
 
     // Apply persisted settings to a DownloadManager. The library no longer
@@ -688,6 +768,137 @@ func settings_dir() : string {
         // HTTP options are now passed through TaskRuntime, not globals.
     }
 
+    // Serialize the live manager configuration as a JSON object. Moved here
+    // from the (removed) webview bridge so headless CLI export and the native
+    // UI share one serializer. Output is byte-identical to the old bridge.
+    public func settings_json(dm : &DownloadManager) : string {
+        unsafe {
+        var out = string::make_no_len("{\"download_dir\":")
+        var dir_s = json_string(string_view::make_view(&dm.download_dir))
+        out.append_string(&dir_s)
+        out.append_string(&string::make_no_len(",\"max_concurrent\":"))
+        out.append_integer(dm.max_concurrent as bigint)
+        out.append_string(&string::make_no_len(",\"max_segments\":"))
+        out.append_integer(dm.max_segments as bigint)
+        out.append_string(&string::make_no_len(",\"speed_limit_kbps\":"))
+        out.append_integer(dm.speed_limit_kbps as bigint)
+        out.append_string(&string::make_no_len(",\"enable_resume\":"))
+        if(dm.enable_resume) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"allow_segments\":"))
+        if(dm.allow_segments) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"duplicate_action\":"))
+        out.append_integer(dm.duplicate_action as bigint)
+        out.append_string(&string::make_no_len(",\"auto_resume_failed\":"))
+        if(dm.auto_resume_failed) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"max_retries\":"))
+        out.append_integer(dm.retry_policy.max_retries as bigint)
+        out.append_string(&string::make_no_len(",\"retry_delay_ms\":"))
+        out.append_integer(dm.retry_policy.delay_ms as bigint)
+        out.append_string(&string::make_no_len(",\"user_agent\": "))
+        var ua_s = json_string(string_view::make_view(&dm.user_agent))
+        out.append_string(&ua_s)
+        out.append_string(&string::make_no_len(",\"cookie_file\": "))
+        var ck_s = json_string(string_view::make_view(&dm.cookie_file))
+        out.append_string(&ck_s)
+        out.append_string(&string::make_no_len(",\"verify_ssl\": "))
+        if(dm.verify_ssl) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"connect_timeout\": "))
+        out.append_integer(dm.connect_timeout as bigint)
+        out.append_string(&string::make_no_len(",\"max_download_size\": "))
+        out.append_integer(dm.max_download_size as bigint)
+        out.append_string(&string::make_no_len(",\"min_disk_space_mb\": "))
+        out.append_integer(dm.min_disk_space_mb as bigint)
+        out.append_string(&string::make_no_len(",\"post_download_cmd\": "))
+        var pdc_s = json_string(string_view::make_view(&dm.post_download_cmd))
+        out.append_string(&pdc_s)
+        out.append_string(&string::make_no_len(",\"yt_quality\": "))
+        var yq_s = json_string(string_view::make_view(&dm.yt_quality))
+        out.append_string(&yq_s)
+        out.append_string(&string::make_no_len(",\"yt_format\": "))
+        var yf_s = json_string(string_view::make_view(&dm.yt_format))
+        out.append_string(&yf_s)
+        out.append_string(&string::make_no_len(",\"yt_audio_only\": "))
+        if(dm.yt_audio_only) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_max_playlist_items\": "))
+        out.append_integer(dm.yt_max_playlist_items as bigint)
+        out.append_string(&string::make_no_len(",\"referer_header\": "))
+        var ref_s = json_string(string_view::make_view(&dm.referer_header))
+        out.append_string(&ref_s)
+        out.append_string(&string::make_no_len(",\"auth_header\": "))
+        var auth_s = json_string(string_view::make_view(&dm.auth_header))
+        out.append_string(&auth_s)
+        out.append_string(&string::make_no_len(",\"force_ipv4\": "))
+        if(dm.force_ipv4) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"force_ipv6\": "))
+        if(dm.force_ipv6) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"filename_template\": "))
+        var ft_s = json_string(string_view::make_view(&dm.filename_template))
+        out.append_string(&ft_s)
+        out.append_string(&string::make_no_len(",\"checksum\": "))
+        var cs_s = json_string(string_view::make_view(&dm.checksum))
+        out.append_string(&cs_s)
+        out.append_string(&string::make_no_len(",\"notifications_enabled\": "))
+        if(dm.notifications_enabled) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"language\": "))
+        var lang_s = json_string(string_view::make_view(&dm.language))
+        out.append_string(&lang_s)
+        out.append_string(&string::make_no_len(",\"max_history\": "))
+        out.append_integer(dm.max_history as bigint)
+        out.append_string(&string::make_no_len(",\"theme\": "))
+        var th_s = json_string(string_view::make_view(&dm.theme))
+        out.append_string(&th_s)
+        // yt-dlp advanced
+        out.append_string(&string::make_no_len(",\"yt_output_template\":")); var yt_out_s = json_string(string_view::make_view(&dm.yt_output_template)); out.append_string(&yt_out_s)
+        out.append_string(&string::make_no_len(",\"yt_audio_format\":")); var yt_af_s = json_string(string_view::make_view(&dm.yt_audio_format)); out.append_string(&yt_af_s)
+        out.append_string(&string::make_no_len(",\"yt_audio_quality\":")); out.append_integer(dm.yt_audio_quality as bigint)
+        out.append_string(&string::make_no_len(",\"yt_recode_video\":")); var yt_rv_s = json_string(string_view::make_view(&dm.yt_recode_video)); out.append_string(&yt_rv_s)
+        out.append_string(&string::make_no_len(",\"yt_merge_output_format\":")); var yt_mof_s = json_string(string_view::make_view(&dm.yt_merge_output_format)); out.append_string(&yt_mof_s)
+        out.append_string(&string::make_no_len(",\"yt_write_subs\":")); if(dm.yt_write_subs) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_write_auto_subs\":")); if(dm.yt_write_auto_subs) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_sub_langs\":")); var yt_sl_s = json_string(string_view::make_view(&dm.yt_sub_langs)); out.append_string(&yt_sl_s)
+        out.append_string(&string::make_no_len(",\"yt_embed_subs\":")); if(dm.yt_embed_subs) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_convert_subs\":")); var yt_cs_s = json_string(string_view::make_view(&dm.yt_convert_subs)); out.append_string(&yt_cs_s)
+        out.append_string(&string::make_no_len(",\"yt_embed_metadata\":")); if(dm.yt_embed_metadata) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_embed_thumbnail\":")); if(dm.yt_embed_thumbnail) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_write_description\":")); if(dm.yt_write_description) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_write_info_json\":")); if(dm.yt_write_info_json) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_restrict_filenames\":")); if(dm.yt_restrict_filenames) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_trim_filenames\":")); out.append_integer(dm.yt_trim_filenames as bigint)
+        out.append_string(&string::make_no_len(",\"yt_no_overwrites\":")); if(dm.yt_no_overwrites) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_playlist_start\":")); out.append_integer(dm.yt_playlist_start as bigint)
+        out.append_string(&string::make_no_len(",\"yt_playlist_end\":")); out.append_integer(dm.yt_playlist_end as bigint)
+        out.append_string(&string::make_no_len(",\"yt_proxy\":")); var yt_px_s = json_string(string_view::make_view(&dm.yt_proxy)); out.append_string(&yt_px_s)
+        out.append_string(&string::make_no_len(",\"yt_geo_bypass\":")); if(dm.yt_geo_bypass) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_geo_bypass_country\":")); var yt_gc_s = json_string(string_view::make_view(&dm.yt_geo_bypass_country)); out.append_string(&yt_gc_s)
+        out.append_string(&string::make_no_len(",\"yt_extractor_retries\":")); out.append_integer(dm.yt_extractor_retries as bigint)
+        out.append_string(&string::make_no_len(",\"yt_socket_timeout\":")); out.append_integer(dm.yt_socket_timeout as bigint)
+        out.append_string(&string::make_no_len(",\"yt_exec_cmd\":")); var yt_ec_s = json_string(string_view::make_view(&dm.yt_exec_cmd)); out.append_string(&yt_ec_s)
+        out.append_string(&string::make_no_len(",\"yt_ffmpeg_location\":")); var yt_fl_s = json_string(string_view::make_view(&dm.yt_ffmpeg_location)); out.append_string(&yt_fl_s)
+        out.append_string(&string::make_no_len(",\"yt_remove_sponsorblock\":")); if(dm.yt_remove_sponsorblock) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_source_address\":")); var yt_sa_s = json_string(string_view::make_view(&dm.yt_source_address)); out.append_string(&yt_sa_s)
+        out.append_string(&string::make_no_len(",\"yt_legacy_server_connect\":")); if(dm.yt_legacy_server_connect) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_no_check_certificates\":")); if(dm.yt_no_check_certificates) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"ffmpeg_video_codec\":")); var ff_vc_s = json_string(string_view::make_view(&dm.ffmpeg_video_codec)); out.append_string(&ff_vc_s)
+        out.append_string(&string::make_no_len(",\"ffmpeg_audio_codec\":")); var ff_ac_s = json_string(string_view::make_view(&dm.ffmpeg_audio_codec)); out.append_string(&ff_ac_s)
+        out.append_string(&string::make_no_len(",\"ffmpeg_audio_bitrate\":")); var ff_ab_s = json_string(string_view::make_view(&dm.ffmpeg_audio_bitrate)); out.append_string(&ff_ab_s)
+        out.append_string(&string::make_no_len(",\"bandwidth_limit_per\":")); out.append_integer(dm.bandwidth_limit_per)
+        out.append_string(&string::make_no_len(",\"auto_rename_duplicates\":")); if(dm.auto_rename_duplicates) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"move_completed_to\":")); var mct_s = json_string(string_view::make_view(&dm.move_completed_to)); out.append_string(&mct_s)
+        out.append_string(&string::make_no_len(",\"clipboard_monitor\":")); if(dm.clipboard_monitor) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"proxy_host\":")); var prx_h_s = json_string(string_view::make_view(&dm.proxy_host)); out.append_string(&prx_h_s)
+        out.append_string(&string::make_no_len(",\"proxy_port\":")); out.append_integer(dm.proxy_port as bigint)
+        out.append_string(&string::make_no_len(",\"yt_write_comments\":")); if(dm.yt_write_comments) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"yt_playlist_items\":")); var yt_pi_s = json_string(string_view::make_view(&dm.yt_playlist_items)); out.append_string(&yt_pi_s)
+        out.append_string(&string::make_no_len(",\"yt_sponsorblock_mark\":")); var yt_sbm_s = json_string(string_view::make_view(&dm.yt_sponsorblock_mark)); out.append_string(&yt_sbm_s)
+        out.append_string(&string::make_no_len(",\"use_categories\":")); if(dm.use_categories) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"scheduler_enabled\":")); if(dm.download_scheduler_enabled) { out.append_string(&string::make_no_len("true")) } else { out.append_string(&string::make_no_len("false")) }
+        out.append_string(&string::make_no_len(",\"scheduler_start\":")); var sch_s_s = json_string(string_view::make_view(&dm.download_scheduler_start)); out.append_string(&sch_s_s)
+        out.append_string(&string::make_no_len(",\"scheduler_end\":")); var sch_e_s = json_string(string_view::make_view(&dm.download_scheduler_end)); out.append_string(&sch_e_s)
+        out.append('}')
+        return out
+        }
+    }
+
     // In-memory serialization (no filesystem I/O). Used by tests to verify
     // round-trip correctness without touching disk.
     public func save_settings_to_string(s : &CdmSettings) : string {
@@ -720,6 +931,17 @@ func settings_dir() : string {
         out.append_view("\n")
         out.append_view("retryDelayMs:")
         out.append_integer(s.retry_delay_ms as bigint)
+        out.append_view("\n")
+        // The scheduler fields are part of the disk format (save_settings /
+        // load_settings) and must round-trip through the in-memory serializer
+        // too, otherwise a saved scheduler silently resets on import.
+        out.append_view("schedulerEnabled:")
+        if(s.download_scheduler_enabled) { out.append_view("true\n") } else { out.append_view("false\n") }
+        out.append_view("schedulerStart:")
+        out.append_string(&s.download_scheduler_start)
+        out.append_view("\n")
+        out.append_view("schedulerEnd:")
+        out.append_string(&s.download_scheduler_end)
         out.append_view("\n")
         if(s.user_agent.size() > 0) {
             out.append_view("userAgent:")
@@ -818,7 +1040,7 @@ func settings_dir() : string {
         if(s.yt_sub_langs.size() > 0) { out.append_view("ytSubLangs:"); out.append_string(&s.yt_sub_langs); out.append_view("\n") }
         if(s.yt_embed_subs) { out.append_view("ytEmbedSubs:true\n") }
         if(s.yt_convert_subs.size() > 0) { out.append_view("ytConvertSubs:"); out.append_string(&s.yt_convert_subs); out.append_view("\n") }
-        if(s.yt_embed_metadata) { out.append_view("ytEmbedMetadata:true\n") }
+        if(s.yt_embed_metadata) { out.append_view("ytEmbedMetadata:true\n") } else { out.append_view("ytEmbedMetadata:false\n") }
         if(s.yt_embed_thumbnail) { out.append_view("ytEmbedThumbnail:true\n") }
         if(s.yt_write_description) { out.append_view("ytWriteDescription:true\n") }
         if(s.yt_write_info_json) { out.append_view("ytWriteInfoJson:true\n") }
@@ -829,7 +1051,7 @@ func settings_dir() : string {
         if(s.yt_playlist_start > 0) { out.append_view("ytPlaylistStart:"); out.append_integer(s.yt_playlist_start as bigint); out.append_view("\n") }
         if(s.yt_playlist_end > 0) { out.append_view("ytPlaylistEnd:"); out.append_integer(s.yt_playlist_end as bigint); out.append_view("\n") }
         if(s.yt_playlist_items.size() > 0) { out.append_view("ytPlaylistItems:"); out.append_string(&s.yt_playlist_items); out.append_view("\n") }
-        if(s.yt_proxy.size() > 0) { out.append_view("ytProxy:"); out.append_string(&s.yt_proxy); out.append_view("\n") }
+        out.append_view("ytProxy:"); out.append_string(&s.yt_proxy); out.append_view("\n")
         if(s.yt_geo_bypass) { out.append_view("ytGeoBypass:true\n") }
         if(s.yt_geo_bypass_country.size() > 0) { out.append_view("ytGeoBypassCountry:"); out.append_string(&s.yt_geo_bypass_country); out.append_view("\n") }
         if(s.yt_extractor_retries != 3) { out.append_view("ytExtractorRetries:"); out.append_integer(s.yt_extractor_retries as bigint); out.append_view("\n") }
@@ -859,6 +1081,7 @@ func settings_dir() : string {
     // In-memory parser: populate a CdmSettings from the serialized string
     // produced by save_settings_to_string. No filesystem I/O.
     public func parse_settings_string(content : string_view) : CdmSettings {
+      unsafe {
         var s = CdmSettings()
         // Copy to a string so we can use read_line (which needs &string).
         var buf = string()
@@ -866,8 +1089,11 @@ func settings_dir() : string {
         var pos : usize = 0
         while(pos < buf.size()) {
             var line = read_line(&buf, &mut pos)
-            if(line.empty() || line.get(0) == '#') { continue }
-            var colon = line.find_last(std::string_view::make_no_len(":"))
+            if(line.empty() || line.at(0) == '#') { continue }
+            // Keys never contain ":", so split on the FIRST colon. Splitting on
+            // the last one truncated values that contain ":" (URLs, proxy specs,
+            // auth headers, post-download commands).
+            var colon = line.find_or_npos(std::string_view::make(":"))
             if(colon == std::NPOS) { continue }
             var key = line.substring(0u, colon)
             var val = line.substring(colon + 1u, line.size())
@@ -901,6 +1127,9 @@ func settings_dir() : string {
                 var n = parse_int_opt(val.data())
                 if(n >= 0) { s.retry_delay_ms = n as i64 }
             }
+            else if(kh == comptime_fnv1_hash("schedulerEnabled")) { s.download_scheduler_enabled = parse_bool(&val) }
+            else if(kh == comptime_fnv1_hash("schedulerStart")) { s.download_scheduler_start = val.copy() }
+            else if(kh == comptime_fnv1_hash("schedulerEnd")) { s.download_scheduler_end = val.copy() }
             else if(kh == comptime_fnv1_hash("userAgent")) { s.user_agent = val.copy() }
             else if(kh == comptime_fnv1_hash("cookieFile")) { s.cookie_file = val.copy() }
             else if(kh == comptime_fnv1_hash("verifySsl")) { s.verify_ssl = parse_bool(&val) }
@@ -983,6 +1212,8 @@ func settings_dir() : string {
             else if(kh == comptime_fnv1_hash("clipboardMonitor")) { s.clipboard_monitor = parse_bool(&val) }
         }
         return s
+    
+      }
     }
 
     // Parse a JSON settings export and populate a CdmSettings. Returns true on success.
@@ -990,9 +1221,9 @@ func settings_dir() : string {
     // Helper: read a JSON string value (after opening quote) into a string.
     func read_json_string(s : &string_view, i : &mut usize) : string {
         var out = string()
-        while(*i < s.size() && s.get(*i) != '"') {
-            if(s.get(*i) == '\\' && *i + 1 < s.size()) { *i = *i + 1 }  // skip escaped char
-            out.append(s.get(*i))
+        while(*i < s.size() && s.at(*i) != '"') {
+            if(s.at(*i) == '\\' && *i + 1 < s.size()) { *i = *i + 1 }  // skip escaped char
+            out.append(s.at(*i))
             *i = *i + 1
         }
         if(*i < s.size()) { *i = *i + 1 }  // skip closing quote
@@ -1002,21 +1233,22 @@ func settings_dir() : string {
     // Parse a JSON settings export and populate a CdmSettings. Returns true on success.
     // Uses a simple key-value JSON parser (handles flat objects only).
     public func parse_settings_json(data : *u8, len : usize, out : &mut CdmSettings) : bool {
+      unsafe {
         var s = string_view(data as *char, len)
         // Simple JSON parser: extract "key": value pairs
         var i : usize = 0
         while(i < s.size()) {
             // Skip to next '"'
-            while(i < s.size() && s.get(i) != '"') { i = i + 1 }
+            while(i < s.size() && s.at(i) != '"') { i = i + 1 }
             if(i >= s.size()) { break }
             i = i + 1  // skip opening quote
             var key = read_json_string(&s, &mut i)
             // Skip to ':'
-            while(i < s.size() && s.get(i) != ':') { i = i + 1 }
+            while(i < s.size() && s.at(i) != ':') { i = i + 1 }
             if(i >= s.size()) { break }
             i = i + 1  // skip ':'
             // Skip whitespace
-            while(i < s.size() && (s.get(i) == ' ' || s.get(i) == '\t' || s.get(i) == '\n' || s.get(i) == '\r')) { i = i + 1 }
+            while(i < s.size() && (s.at(i) == ' ' || s.at(i) == '\t' || s.at(i) == '\n' || s.at(i) == '\r')) { i = i + 1 }
             if(i >= s.size()) { break }
             // Parse value
             var val = string()
@@ -1024,26 +1256,26 @@ func settings_dir() : string {
             var val_bool = false
             var val_is_num = false
             var val_num : i64 = 0
-            if(s.get(i) == '"') {
+            if(s.at(i) == '"') {
                 i = i + 1  // skip opening quote
                 val = read_json_string(&s, &mut i)
-            } else if(s.get(i) == 't' || s.get(i) == 'f') {
+            } else if(s.at(i) == 't' || s.at(i) == 'f') {
                 val_is_bool = true
-                if(s.get(i) == 't') { val_bool = true; i = i + 4 }  // true
+                if(s.at(i) == 't') { val_bool = true; i = i + 4 }  // true
                 else { val_bool = false; i = i + 5 }  // false
-            } else if(s.get(i) == '-' || (s.get(i) >= '0' && s.get(i) <= '9')) {
+            } else if(s.at(i) == '-' || (s.at(i) >= '0' && s.at(i) <= '9')) {
                 val_is_num = true
                 var neg = false
-                if(s.get(i) == '-') { neg = true; i = i + 1 }
+                if(s.at(i) == '-') { neg = true; i = i + 1 }
                 var n : i64 = 0
-                while(i < s.size() && s.get(i) >= '0' && s.get(i) <= '9') {
-                    n = n * 10 + (s.get(i) as i64 - '0' as i64)
+                while(i < s.size() && s.at(i) >= '0' && s.at(i) <= '9') {
+                    n = n * 10 + (s.at(i) as i64 - '0' as i64)
                     i = i + 1
                 }
                 if(neg) { n = -n }
                 val_num = n
             } else {
-                while(i < s.size() && s.get(i) != ',' && s.get(i) != '}') { i = i + 1 }
+                while(i < s.size() && s.at(i) != ',' && s.at(i) != '}') { i = i + 1 }
                 continue
             }
             // Apply to settings by key
@@ -1125,23 +1357,28 @@ func settings_dir() : string {
             else if(kh == comptime_fnv1_hash("proxy_host")) { out.proxy_host = val.copy() }
             else if(kh == comptime_fnv1_hash("proxy_port")) { if(val_is_num) { out.proxy_port = val_num as int } }
             else if(kh == comptime_fnv1_hash("use_categories")) { if(val_is_bool) { out.use_categories = val_bool } }
+            else if(kh == comptime_fnv1_hash("scheduler_enabled") || kh == comptime_fnv1_hash("schedulerEnabled")) { if(val_is_bool) { out.download_scheduler_enabled = val_bool } }
+            else if(kh == comptime_fnv1_hash("scheduler_start") || kh == comptime_fnv1_hash("schedulerStart")) { out.download_scheduler_start = val.copy() }
+            else if(kh == comptime_fnv1_hash("scheduler_end") || kh == comptime_fnv1_hash("schedulerEnd")) { out.download_scheduler_end = val.copy() }
             // Skip to next comma
-            while(i < s.size() && s.get(i) != ',') { i = i + 1 }
+            while(i < s.size() && s.at(i) != ',') { i = i + 1 }
             if(i < s.size()) { i = i + 1 }  // skip comma
         }
         return true
+    
+      }
     }
 
     // Queue file format: one line per entry, `url<TAB>id<TAB>dir`. Versioned
     // header line `#cdm-queue-v1`. Simple, robust, and independent of the JSON
     // reader (which only handles flat objects).
-    const QUEUE_HEADER : *char = "#cdm-queue-v1"
+    comptime const QUEUE_HEADER : *char = "#cdm-queue-v1"
     const QUEUE_SEP : char = '\t'
 
     public func queue_file() : string {
         var path = settings_dir()
         path.append('/')
-        var fn = string::make_no_len("queue.txt")
+        var fn = string::make("queue.txt")
         path.append_string(&fn)
         return path
     }
@@ -1150,7 +1387,7 @@ func settings_dir() : string {
     public func progress_file() : string {
         var path = settings_dir()
         path.append('/')
-        var fn = string::make_no_len("progress.txt")
+        var fn = string::make("progress.txt")
         path.append_string(&fn)
         return path
     }
@@ -1162,6 +1399,7 @@ func settings_dir() : string {
     // are restored, so workers don't start before progress is applied).
     // Returns how many items were restored.
     public func restore_queue(dm : &mut DownloadManager) : int {
+      unsafe {
         var path = queue_file()
         var f = fopen(path.data(), "rb")
         if(f == null) { return 0 }
@@ -1185,7 +1423,7 @@ func settings_dir() : string {
             }
             if(line.empty()) { continue }
             // Fields are tab-separated: url \t id \t dir \t [category] \t [downloaded] \t [total] \t [interrupted] \t [state]
-            var tab1 = line.find(std::string_view::make_no_len("\t"))
+            var tab1 = line.find_or_npos(std::string_view::make("\t"))
             if(tab1 == std::NPOS) { continue }
             var url = line.substring(0u, tab1)
             if(url.empty()) { continue }
@@ -1198,20 +1436,20 @@ func settings_dir() : string {
             var total : i64 = 0
             var was_interrupted = false
             var saved_state : i64 = STATE_QUEUED as i64
-            var tab2 = rest.find(std::string_view::make_no_len("\t"))
+            var tab2 = rest.find_or_npos(std::string_view::make("\t"))
             if(tab2 == std::NPOS) {
                 // Legacy 2-field row: url \t id  (dir defaults to manager root).
                 id = rest
             } else {
                 id = rest.substring(0u, tab2)
                 var rest2 = rest.substring(tab2 + 1u, rest.size())
-                var tab3 = rest2.find(std::string_view::make_no_len("\t"))
+                var tab3 = rest2.find_or_npos(std::string_view::make("\t"))
                 if(tab3 == std::NPOS) {
                     dir = rest2
                 } else {
                     dir = rest2.substring(0u, tab3)
                     var rest3 = rest2.substring(tab3 + 1u, rest2.size())
-                    var tab4 = rest3.find(std::string_view::make_no_len("\t"))
+                    var tab4 = rest3.find_or_npos(std::string_view::make("\t"))
                     if(tab4 == std::NPOS) {
                         // v1 row: url \t id \t dir \t category
                         var cat_n = parse_int_opt(rest3.data())
@@ -1221,17 +1459,17 @@ func settings_dir() : string {
                         var cat_n = parse_int_opt(rest3.substring(0u, tab4).data())
                         if(cat_n >= 0) { category = cat_n }
                         var rest4 = rest3.substring(tab4 + 1u, rest3.size())
-                        var tab5 = rest4.find(std::string_view::make_no_len("\t"))
+                        var tab5 = rest4.find_or_npos(std::string_view::make("\t"))
                         if(tab5 != std::NPOS) {
                             var dl_str = rest4.substring(0u, tab5)
                             downloaded = parse_i64(string_view::make_view(&dl_str))
                             var rest5 = rest4.substring(tab5 + 1u, rest4.size())
-                            var tab6 = rest5.find(std::string_view::make_no_len("\t"))
+                            var tab6 = rest5.find_or_npos(std::string_view::make("\t"))
                             if(tab6 != std::NPOS) {
                                 var tot_str = rest5.substring(0u, tab6)
                                 total = parse_i64(string_view::make_view(&tot_str))
                                 var rest6 = rest5.substring(tab6 + 1u, rest5.size())
-                                var tab7 = rest6.find(std::string_view::make_no_len("\t"))
+                                var tab7 = rest6.find_or_npos(std::string_view::make("\t"))
                                 if(tab7 != std::NPOS) {
                                     var int_s = rest6.substring(0u, tab7)
                                     was_interrupted = int_s.equals_view("1")
@@ -1254,14 +1492,20 @@ func settings_dir() : string {
             // triggering start_pending before all progress is applied).
             var id_copy = id.copy()
             if(id_copy.empty()) {
-                id_copy = uuid::v4().to_string()
+                var made = uuid::v4()
+                if(made is Result.Ok) {
+                    var Ok(u) = made else unsafe { unreachable }
+                    id_copy = u.to_string()
+                } else {
+                    id_copy = string()
+                }
             }
             var resolved_dir = dm.download_dir.copy()
             if(dir.size() > 0) {
                 resolved_dir = dir.copy()
             }
             var suggested = suggested_filename(string_view::make_view(&url))
-            var item = DownloadItem(id_copy.copy(), string(url.data(), url.size()),
+            var item = DownloadItem(id_copy.copy(), url.copy(),
                                     resolved_dir.copy(), suggested.copy())
             item.category = category as int
             // Apply saved progress and state.
@@ -1271,7 +1515,7 @@ func settings_dir() : string {
             item.state = saved_state as int
             if(was_interrupted && item.state != STATE_DONE && item.state != STATE_FAILED) {
                 item.state = STATE_FAILED
-                item.error = string::make_no_len("interrupted by shutdown")
+                item.error = string::make("interrupted by shutdown")
             }
             dm.items_mutex.lock()
             dm.items.push_back(item)
@@ -1279,6 +1523,7 @@ func settings_dir() : string {
             restored = restored + 1
         }
         return restored
+      }
     }
 
     // Parse an i64 from a string view. Returns 0 on failure.
@@ -1287,7 +1532,7 @@ func settings_dir() : string {
         var neg = false
         var started = false
         for(var i = 0u; i < s.size(); i++) {
-            var c = s.get(i)
+            var c = s.at(i)
             if(c == '-' && !started) { neg = true }
             else if(c >= '0' && c <= '9') {
                 val = val * 10 + (c as i64 - '0' as i64)
@@ -1306,8 +1551,9 @@ func settings_dir() : string {
     //   url \t id \t dir \t category \t downloaded \t total \t was_interrupted \t state
     // Rows for DONE/CANCELLED items are skipped (nothing to resume).
     public func save_queue(dm : &mut DownloadManager) : bool {
+      unsafe {
         var dir = settings_dir()
-        var mk = fs::create_dir_all(dir.data())
+        var mk = cdm_mkdir_raw(dir.data())
         var path = queue_file()
 
         // Read through snapshot() so we never touch dm.items concurrently with
@@ -1356,7 +1602,7 @@ func settings_dir() : string {
         // Also write progress.txt on clean shutdown so crash recovery has
         // a fresh baseline. Atomic write.
         var ppath = progress_file()
-        var pout = string::make_no_len("#cdm-progress-v1\n")
+        var pout = string::make("#cdm-progress-v1\n")
         for(var i = 0u; i < items.size(); i++) {
             var it = items.get_ptr(i)
             if(it.card_type != ITEM_TYPE_NORMAL) { continue }
@@ -1381,6 +1627,7 @@ func settings_dir() : string {
         }
 
         return wrote == out.size()
+      }
     }
 
 } // end namespace cdm
