@@ -943,10 +943,15 @@ func (app : &CdmUi) status_view(b : &mut ViewBuilder, parent : NodeId, items : &
 }
 
 // ---- reusable field ------------------------------------------------------
-func (app : &CdmUi) field_view(b : &mut ViewBuilder, parent : NodeId, k : Key, label : string_view, value : string_view, hint : string_view, test_id : string_view) {
+func (app : &CdmUi) field_node(b : &mut ViewBuilder, parent : NodeId, k : Key, label : string_view, value : string_view, hint : string_view, test_id : string_view) : NodeId {
     var p = TextInputProps.make(label, value, CommandId.make(0u32), CommandId.make(0u32), CommandId.make(0u32), hint, "", "", "", "", 0u32, false, false, false, false, false, false, false, test_id)
     var fh = form_field(b, k, FormFieldProps.make(p, false, false, false, 3u32, test_id))
     b.child(parent, fh.root)
+    return fh.root
+}
+
+func (app : &CdmUi) field_view(b : &mut ViewBuilder, parent : NodeId, k : Key, label : string_view, value : string_view, hint : string_view, test_id : string_view) {
+    var _ = app.field_node(b, parent, k, label, value, hint, test_id)
 }
 
 // Field plus a native "Browse…" button. Only used on Linux: the GTK chooser is
@@ -962,6 +967,173 @@ func (app : &CdmUi) field_browse_view(b : &mut ViewBuilder, parent : NodeId, k :
     b.child(row, btn)
 }
 
+// ---- shared dialog chrome ------------------------------------------------
+// The kit Dialog hard-codes its own metrics (20 px title, sunken body, a text
+// "Close"). The Ledger language wants a quieter, denser panel: a 16 px title,
+// a one-line muted subtitle, a borderless scroll body and a right-aligned
+// footer. This local shell keeps the kit's overlay, focus trap and Dialog
+// semantics but owns the chrome, so every cdm dialog looks identical.
+public struct CdmDialogHandle {
+    var root : NodeId
+    var panel : NodeId
+    var body : NodeId
+    var actions : NodeId
+}
+
+func cdm_dialog(b : &mut ViewBuilder, key : Key, title : string_view, description : string_view,
+                actions : &[DialogAction], close_cmd : CommandId, width : float,
+                body_height : float, danger : bool, role : Role, test_id : string_view) : CdmDialogHandle {
+    var ov = b.overlay(key, OverlayLayer.Dialog, Option.None<NodeId>())
+    b.style(ov, Style.new().width(Dim.Fill()).height(Dim.Fill()).background(ColorToken.Scrim).padding_all(Space.LG).align_items(Align.Center).justify(Justify.Center))
+    b.overlay_options(ov, OverlayPlacement.AnchorStart, 0.0f, false, false, true)
+
+    var edge = ColorToken.BorderStrong
+    if(danger) { edge = ColorToken.Danger }
+    var panel = b.column(key_of("cdm_dlg_panel", key.id()), Style.new().width(Dim.Px(width)).max_width(width).align_self(Align.Center).background(ColorToken.SurfaceOverlay).border(Border{width:1.0f,color:edge}).radius(Radius.LG).shadow(Elevation.High).padding_all(Space.LG).gap(Space.MD))
+    b.child(ov, panel)
+
+    var head = b.row(key_of("cdm_dlg_head", key.id()), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Start).justify(Justify.SpaceBetween))
+    b.child(panel, head)
+    var titles = b.column(key_of("cdm_dlg_titles", key.id()), Style.new().grow(1.0f).gap(Space.XXS))
+    b.child(head, titles)
+    var tn = b.text(key_of("cdm_dlg_title", key.id()), title, Style.new().width(Dim.Fill()).text(TextRole.H4).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    b.child(titles, tn)
+    if(description.size() > 0u) {
+        var dn = b.text(key_of("cdm_dlg_desc", key.id()), description, Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(3u16).text_overflow(TextOverflow.Ellipsis))
+        b.child(titles, dn)
+    }
+    if(close_cmd.is_valid()) {
+        var x = b.row(key_of("cdm_dlg_close", key.id()), Style.new().width(Dim.Px(24.0f)).height(Dim.Px(24.0f)).align_items(Align.Center).justify(Justify.Center).radius(Radius.SM))
+        b.child(head, x)
+        var xi = icon(b, key_of("cdm_dlg_close_icon", key.id()), IconProps.make(cdm_icon(string_view::make("x")), "Close", Space.SM, ColorToken.OnSurfaceMuted))
+        b.child(x, xi)
+        b.focusable(x, 0i32)
+        b.command(x, close_cmd)
+        b.state_style(x, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
+        b.semantics(x, control_sem(Role.Button, "Close", false, false, false))
+    }
+
+    var body = zeroed<NodeId>()
+    if(body_height > 0.0f) {
+        body = b.scroll(key_of("cdm_dlg_body", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(body_height)), Axis.Vertical)
+        b.child(panel, body)
+    }
+
+    var actions_row = b.row(key_of("cdm_dlg_actions", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(40.0f)).gap(Space.SM).align_items(Align.Center).justify(Justify.End))
+    b.child(panel, actions_row)
+    var i : size_t = 0u
+    while(i < actions.size()) {
+        var a = actions[i]
+        var ab = button(b, key_of("cdm_dlg_action", (key.id() << 8u64) | (i as u64)), ButtonProps.make(a.label, a.command, a.variant, ControlSize.Md, 0u32, false, a.disabled, a.test_id))
+        b.child(actions_row, ab)
+        i = i + 1u
+    }
+
+    var sem = kit_sem(role, title)
+    sem.description = description
+    sem.states.modal = true
+    b.semantics(panel, sem)
+    if(test_id.size() > 0u) { b.test_id(ov, test_id) }
+    return CdmDialogHandle{root:ov, panel:panel, body:body, actions:actions_row}
+}
+
+// A quiet grouped section: a semibold label, an optional one-line description
+// and the controls stacked underneath. The kit FormSection uses a 16 px H4,
+// which would compete with the dialog title; this keeps sections subordinate.
+func dlg_section(b : &mut ViewBuilder, parent : NodeId, key : Key, title : string_view, desc : string_view, tid : string_view) : NodeId {
+    var sec = b.column(key, Style.new().width(Dim.Fill()).gap(Space.SM))
+    b.child(parent, sec)
+    var titles = b.column(key_of("cdm_sec_titles", key.id()), Style.new().width(Dim.Fill()).gap(Space.XXS))
+    b.child(sec, titles)
+    var tn = b.text(key_of("cdm_sec_title", key.id()), title, Style.new().width(Dim.Fill()).text(TextRole.Label).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface))
+    b.child(titles, tn)
+    if(desc.size() > 0u) {
+        var dn = b.text(key_of("cdm_sec_desc", key.id()), desc, Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).wrap(WrapMode.Wrap))
+        b.child(titles, dn)
+    }
+    var sem = kit_sem(Role.Group, title)
+    sem.description = desc
+    b.semantics(sec, sem)
+    if(tid.size() > 0u) { b.test_id(sec, tid) }
+    return sec
+}
+
+// Two fields side by side with definite half-width columns. Percent and Fr
+// tracks resolve against an unbounded measure inside the dialog's vertical
+// scroll, so the cell width is passed in from the dialog that owns it.
+func (app : &CdmUi) field_pair(b : &mut ViewBuilder, parent : NodeId, cell_w : float,
+                               k1 : Key, l1 : string_view, v1 : string_view, h1 : string_view, t1 : string_view,
+                               k2 : Key, l2 : string_view, v2 : string_view, h2 : string_view, t2 : string_view) {
+    var row = b.row(key_of("cdm_pair", k1.id()), Style.new().width(Dim.Fill()).gap(Space.MD).align_items(Align.Start))
+    b.child(parent, row)
+    var c1 = b.column(key_of("cdm_pair_a", k1.id()), Style.new().width(Dim.Px(cell_w)))
+    b.child(row, c1)
+    app.field_view(b, c1, k1, l1, v1, h1, t1)
+    var c2 = b.column(key_of("cdm_pair_b", k2.id()), Style.new().width(Dim.Px(cell_w)))
+    b.child(row, c2)
+    app.field_view(b, c2, k2, l2, v2, h2, t2)
+}
+
+// Full-width switch row with the track pinned to the right edge. The kit
+// Switch caps its label at 220 px, so the track floats mid-row in a 520 px
+// dialog instead of lining up with the other controls.
+func (app : &CdmUi) toggle_row(b : &mut ViewBuilder, parent : NodeId, key : Key, label : string_view, checked : bool, cmd : u32, tid : string_view) {
+    var row = b.row(key, Style.new().width(Dim.Fill()).height(Dim.Px(32.0f)).gap(Space.SM).align_items(Align.Center).radius(Radius.SM))
+    b.child(parent, row)
+    var t = b.text(key_of("cdm_toggle_label", key.id()), label, Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    b.child(row, t)
+    var track_bg = ColorToken.BorderStrong
+    if(checked) { track_bg = ColorToken.Primary }
+    var j = Justify.Start
+    if(checked) { j = Justify.End }
+    var track = b.row(key_of("cdm_toggle_track", key.id()), Style.new().width(Dim.Px(36.0f)).height(Dim.Px(20.0f)).padding(Insets{left:2.0f,top:2.0f,right:2.0f,bottom:2.0f}).align_items(Align.Center).justify(j).background(track_bg).radius(Radius.Full))
+    b.child(row, track)
+    var knob_bg = ColorToken.SurfaceRaised
+    if(checked) { knob_bg = ColorToken.OnPrimary }
+    var knob = b.row(key_of("cdm_toggle_knob", key.id()), Style.new().width(Dim.Px(16.0f)).height(Dim.Px(16.0f)).radius(Radius.Full).background(knob_bg))
+    b.child(track, knob)
+    b.focusable(row, 0i32)
+    b.command(row, CommandId.make(cmd))
+    b.state_style(row, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
+    b.semantics(row, control_sem(Role.Switch, label, false, checked, false))
+    if(tid.size() > 0u) { b.test_id(row, tid) }
+}
+
+// Label on the left, segmented control on the right (the "two-column where
+// width allows" row).
+func (app : &CdmUi) segment_row(b : &mut ViewBuilder, parent : NodeId, key : Key, label : string_view, opts : &[string_view], selected : u32, base : u32, tid : string_view) {
+    var row = b.row(key, Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
+    b.child(parent, row)
+    var t = b.text(key_of("cdm_seg_label", key.id()), label, Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    b.child(row, t)
+    var seg = segmented_control(b, key_of("cdm_seg", key.id()), SegmentedControlProps.make(opts, selected, CommandId.make(base), false, tid))
+    b.child(row, seg)
+}
+
+func (app : &CdmUi) category_row(b : &mut ViewBuilder, parent : NodeId, id : u64, tid : string_view, selected : u8, base : u32) {
+    var opts = vector<string_view>()
+    opts.push("Other"); opts.push("Documents"); opts.push("Programs"); opts.push("Video"); opts.push("Music"); opts.push("Compressed")
+    var row = b.row(key_of("cdm_cat_row", id), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
+    b.child(parent, row)
+    var lbl = b.text(key_of("cdm_cat_label", id), "Category", Style.new().width(Dim.Px(72.0f)).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16))
+    b.child(row, lbl)
+    var seg = segmented_control(b, key_of("cdm_cat_seg", id), SegmentedControlProps.make(opts.as_span(), selected as u32, CommandId.make(base), false, tid))
+    b.child(row, seg)
+}
+
+// Inline validation line: a danger dot + wrapped caption, never a full alert
+// box. The test id stays on the row so the dialog contract is unchanged.
+func inline_error(b : &mut ViewBuilder, parent : NodeId, key : Key, message : string_view, tid : string_view) {
+    if(message.size() == 0u) { return }
+    var row = b.row(key, Style.new().width(Dim.Fill()).gap(Space.XS).align_items(Align.Start))
+    b.child(parent, row)
+    var dot = b.row(key_of("cdm_err_dot", key.id()), Style.new().width(Dim.Px(5.0f)).height(Dim.Px(5.0f)).radius(Radius.Full).background(ColorToken.Danger))
+    b.child(row, dot)
+    var t = b.text(key_of("cdm_err_text", key.id()), message, Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.Danger).wrap(WrapMode.Wrap))
+    b.child(row, t)
+    if(tid.size() > 0u) { b.test_id(row, tid) }
+}
+
 // ---- add dialog ----------------------------------------------------------
 func (app : &CdmUi) add_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var acts = vector<DialogAction>()
@@ -971,33 +1143,27 @@ func (app : &CdmUi) add_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var vh = b.frame_data.viewport.size.height
     var dw = UI_DIALOG_WIDTH_ADD
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var bh = vh - 190.0f
+    var bh = vh - 210.0f
     if(bh < 120.0f) { bh = 120.0f }
-    if(bh > 380.0f) { bh = 380.0f }
-    var d = dialog(b, key_of("cdm_add_dialog", 111u64), DialogProps.make(true, "Add download", "Queue a new download.", acts.as_span(), CommandId.make(CMD_ADD_CANCEL), dw, bh, false, true, true, "cdm_add_dialog"))
+    if(bh > 420.0f) { bh = 420.0f }
+    var d = cdm_dialog(b, key_of("cdm_add_dialog", 111u64), "Add download", "Queue a new download from a link.", acts.as_span(), CommandId.make(CMD_ADD_CANCEL), dw, bh, false, Role.Dialog, "cdm_add_dialog")
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_add_form", 112u64), Style.new().width(Dim.Fill()).gap(Space.SM))
+    var col = b.column(key_of("cdm_add_form", 112u64), Style.new().width(Dim.Fill()).gap(Space.LG))
     b.child(d.body, col)
-    app.field_view(b, col, k_add_url(), "URL", app.add_url.to_view(), "https://example.com/file.zip", "cdm_add_url")
-    app.field_view(b, col, k_add_dir(), "Directory (optional)", app.add_dir.to_view(), "Defaults to the download folder", "cdm_add_dir")
-    app.field_view(b, col, k_add_name(), "Filename (optional)", app.add_filename.to_view(), "Derived from the URL", "cdm_add_name")
-    app.field_view(b, col, k_add_priority(), "Priority", app.add_priority.to_view(), "0 = highest", "cdm_add_priority")
-    app.field_view(b, col, k_add_segments(), "Segments (optional)", app.add_segments.to_view(), "0 = default", "cdm_add_segments")
-    app.field_view(b, col, k_add_speed(), "Speed limit KB/s (optional)", app.add_speed.to_view(), "0 = unlimited", "cdm_add_speed")
 
-    var cat_opts = vector<string_view>()
-    cat_opts.push("Other"); cat_opts.push("Documents"); cat_opts.push("Programs"); cat_opts.push("Video"); cat_opts.push("Music"); cat_opts.push("Compressed")
-    var cat_row = b.row(key_of("cdm_add_category_row", 113u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
-    var cat_lbl = b.text(key_of("cdm_add_category_label", 114u64), "Category", Style.new().text(TextRole.Label).foreground(ColorToken.OnSurface))
-    b.child(cat_row, cat_lbl)
-    var cat_seg = segmented_control(b, key_of("cdm_add_category", 115u64), SegmentedControlProps.make(cat_opts.as_span(), app.add_category as u32, CommandId.make(CMD_ADD_CAT_BASE), false, "cdm_add_category"))
-    b.child(cat_row, cat_seg)
-    b.child(col, cat_row)
+    var link = dlg_section(b, col, key_of("cdm_add_sec_link", 4200u64), "Link", "HTTP, HTTPS, FTP and YouTube links are accepted.", "")
+    app.field_view(b, link, k_add_url(), "URL", app.add_url.to_view(), "https://example.com/file.zip", "cdm_add_url")
 
-    if(app.add_error.size() > 0u) {
-        var err = b.text(key_of("cdm_add_error", 116u64), app.add_error.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.Danger).wrap(WrapMode.Wrap))
-        b.child(col, err)
-    }
+    var dest = dlg_section(b, col, key_of("cdm_add_sec_dest", 4201u64), "Destination", "Leave a field empty to use the defaults.", "")
+    app.field_view(b, dest, k_add_dir(), "Directory", app.add_dir.to_view(), "Defaults to the download folder", "cdm_add_dir")
+    app.field_view(b, dest, k_add_name(), "Filename", app.add_filename.to_view(), "Derived from the URL", "cdm_add_name")
+
+    var xfer = dlg_section(b, col, key_of("cdm_add_sec_xfer", 4202u64), "Transfer", "Overrides for this download only.", "")
+    app.field_pair(b, xfer, UI_PAIR_W_ADD, k_add_priority(), "Priority", app.add_priority.to_view(), "0 = highest", "cdm_add_priority", k_add_segments(), "Segments", app.add_segments.to_view(), "0 = default", "cdm_add_segments")
+    app.field_view(b, xfer, k_add_speed(), "Speed limit KB/s", app.add_speed.to_view(), "0 = unlimited", "cdm_add_speed")
+    app.category_row(b, xfer, 4203u64, "cdm_add_category", app.add_category, CMD_ADD_CAT_BASE)
+
+    inline_error(b, col, key_of("cdm_add_error_row", 4204u64), app.add_error.to_view(), "cdm_add_error")
 }
 
 // ---- edit dialog ---------------------------------------------------------
@@ -1009,32 +1175,24 @@ func (app : &CdmUi) edit_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var vh = b.frame_data.viewport.size.height
     var dw = UI_DIALOG_WIDTH_ADD
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var bh = vh - 190.0f
+    var bh = vh - 210.0f
     if(bh < 120.0f) { bh = 120.0f }
-    if(bh > 400.0f) { bh = 400.0f }
-    var d = dialog(b, key_of("cdm_edit_dialog", 130u64), DialogProps.make(true, "Edit download", "Only stopped items can be edited.", acts.as_span(), CommandId.make(CMD_EDIT_CANCEL), dw, bh, false, true, true, "cdm_edit_dialog"))
+    if(bh > 420.0f) { bh = 420.0f }
+    var d = cdm_dialog(b, key_of("cdm_edit_dialog", 130u64), "Edit download", "Only stopped items can be edited.", acts.as_span(), CommandId.make(CMD_EDIT_CANCEL), dw, bh, false, Role.Dialog, "cdm_edit_dialog")
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_edit_form", 131u64), Style.new().width(Dim.Fill()).gap(Space.SM))
+    var col = b.column(key_of("cdm_edit_form", 131u64), Style.new().width(Dim.Fill()).gap(Space.LG))
     b.child(d.body, col)
-    app.field_view(b, col, k_edit_dir(), "Directory", app.edit_dir.to_view(), "Leave empty to keep the current folder", "cdm_edit_dir")
-    app.field_view(b, col, k_edit_name(), "Filename", app.edit_filename.to_view(), "Leave empty to keep the current name", "cdm_edit_name")
-    app.field_view(b, col, k_edit_priority(), "Priority", app.edit_priority.to_view(), "0 = highest", "cdm_edit_priority")
-    app.field_view(b, col, k_edit_segments(), "Max segments", app.edit_segments.to_view(), "0 = keep current", "cdm_edit_segments")
-    app.field_view(b, col, k_edit_speed(), "Speed limit KB/s", app.edit_speed.to_view(), "0 = unlimited", "cdm_edit_speed")
 
-    var cat_opts = vector<string_view>()
-    cat_opts.push("Other"); cat_opts.push("Documents"); cat_opts.push("Programs"); cat_opts.push("Video"); cat_opts.push("Music"); cat_opts.push("Compressed")
-    var cat_row = b.row(key_of("cdm_edit_category_row", 132u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
-    var cat_lbl = b.text(key_of("cdm_edit_category_label", 133u64), "Category", Style.new().text(TextRole.Label).foreground(ColorToken.OnSurface))
-    b.child(cat_row, cat_lbl)
-    var cat_seg = segmented_control(b, key_of("cdm_edit_category", 134u64), SegmentedControlProps.make(cat_opts.as_span(), app.edit_category as u32, CommandId.make(CMD_EDIT_CAT_BASE), false, "cdm_edit_category"))
-    b.child(cat_row, cat_seg)
-    b.child(col, cat_row)
+    var dest = dlg_section(b, col, key_of("cdm_edit_sec_dest", 4300u64), "Destination", "Leave a field empty to keep the current value.", "")
+    app.field_view(b, dest, k_edit_dir(), "Directory", app.edit_dir.to_view(), "Current folder", "cdm_edit_dir")
+    app.field_view(b, dest, k_edit_name(), "Filename", app.edit_filename.to_view(), "Current name", "cdm_edit_name")
 
-    if(app.edit_error.size() > 0u) {
-        var err = b.text(key_of("cdm_edit_error", 135u64), app.edit_error.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.Danger).wrap(WrapMode.Wrap))
-        b.child(col, err)
-    }
+    var xfer = dlg_section(b, col, key_of("cdm_edit_sec_xfer", 4301u64), "Transfer", "Overrides for this download only.", "")
+    app.field_pair(b, xfer, UI_PAIR_W_ADD, k_edit_priority(), "Priority", app.edit_priority.to_view(), "0 = highest", "cdm_edit_priority", k_edit_segments(), "Max segments", app.edit_segments.to_view(), "0 = keep current", "cdm_edit_segments")
+    app.field_view(b, xfer, k_edit_speed(), "Speed limit KB/s", app.edit_speed.to_view(), "0 = unlimited", "cdm_edit_speed")
+    app.category_row(b, xfer, 4302u64, "cdm_edit_category", app.edit_category, CMD_EDIT_CAT_BASE)
+
+    inline_error(b, col, key_of("cdm_edit_error_row", 4303u64), app.edit_error.to_view(), "cdm_edit_error")
 }
 
 // ---- change-url dialog ---------------------------------------------------
@@ -1046,12 +1204,12 @@ func (app : &CdmUi) change_url_dialog_view(b : &mut ViewBuilder, root : NodeId) 
     var vh = b.frame_data.viewport.size.height
     var dw = UI_DIALOG_WIDTH_ADD
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var bh = vh - 240.0f
+    var bh = vh - 260.0f
     if(bh < 120.0f) { bh = 120.0f }
-    if(bh > 300.0f) { bh = 300.0f }
-    var d = dialog(b, key_of("cdm_change_dialog", 140u64), DialogProps.make(true, "Change URL", "Point this download at a fresh link.", acts.as_span(), CommandId.make(CMD_CHANGE_CANCEL), dw, bh, false, true, true, "cdm_change_dialog"))
+    if(bh > 340.0f) { bh = 340.0f }
+    var d = cdm_dialog(b, key_of("cdm_change_dialog", 140u64), "Change URL", "Point this download at a fresh link.", acts.as_span(), CommandId.make(CMD_CHANGE_CANCEL), dw, bh, false, Role.Dialog, "cdm_change_dialog")
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_change_form", 141u64), Style.new().width(Dim.Fill()).gap(Space.SM))
+    var col = b.column(key_of("cdm_change_form", 141u64), Style.new().width(Dim.Fill()).gap(Space.LG))
     b.child(d.body, col)
 
     // Current file / downloaded bytes / URL come from the live snapshot.
@@ -1066,35 +1224,41 @@ func (app : &CdmUi) change_url_dialog_view(b : &mut ViewBuilder, root : NodeId) 
             info_url = it.url.copy()
         }
     }
-    var l1 = b.text(key_of("cdm_change_file", 142u64), info_file.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface).wrap(WrapMode.Wrap))
-    b.child(col, l1)
+    var cur = dlg_section(b, col, key_of("cdm_change_sec_cur", 4400u64), "Current download", "Progress is kept when the new link resumes the same file.", "")
+    var card = b.column(key_of("cdm_change_card", 4401u64), Style.new().width(Dim.Fill()).padding_all(Space.SM).gap(Space.XXS).background(ColorToken.SurfaceSunken).radius(Radius.SM))
+    b.child(cur, card)
+    var l1 = b.text(key_of("cdm_change_file", 142u64), info_file.to_view(), Style.new().width(Dim.Fill()).text(TextRole.BodyStrong).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    b.child(card, l1)
     var l2 = b.text(key_of("cdm_change_downloaded", 143u64), info_down.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted))
-    b.child(col, l2)
-    var l3 = b.text(key_of("cdm_change_current", 144u64), info_url.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).wrap(WrapMode.Wrap))
-    b.child(col, l3)
-    app.field_view(b, col, k_change_url(), "New URL", app.change_url_value.to_view(), "https://example.com/file.zip", "cdm_change_url")
-    if(app.change_error.size() > 0u) {
-        var err = b.text(key_of("cdm_change_error", 145u64), app.change_error.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.Danger).wrap(WrapMode.Wrap))
-        b.child(col, err)
-    }
+    b.child(card, l2)
+    var l3 = b.text(key_of("cdm_change_current", 144u64), info_url.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceFaint).wrap(WrapMode.Wrap))
+    b.child(card, l3)
+
+    var fresh = dlg_section(b, col, key_of("cdm_change_sec_new", 4402u64), "New link", "", "")
+    app.field_view(b, fresh, k_change_url(), "URL", app.change_url_value.to_view(), "https://example.com/file.zip", "cdm_change_url")
+    inline_error(b, col, key_of("cdm_change_error_row", 4403u64), app.change_error.to_view(), "cdm_change_error")
 }
 
 // ---- confirmation dialog -------------------------------------------------
 func (app : &CdmUi) confirm_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var acts = vector<DialogAction>()
+    var label : string_view = "Confirm"
+    if(app.confirm_kind == CONFIRM_REMOVE) { label = "Remove" }
+    else if(app.confirm_kind == CONFIRM_RESTART) { label = "Restart" }
+    else if(app.confirm_kind == CONFIRM_REMOVE_FILE) { label = "Delete file" }
+    else if(app.confirm_kind == CONFIRM_CLEAR_FINISHED) { label = "Clear" }
     acts.push(DialogAction.make("Cancel", CommandId.make(CMD_CONFIRM_CANCEL), ButtonVariant.Ghost, false, "cdm_confirm_cancel"))
-    acts.push(DialogAction.make("Confirm", CommandId.make(CMD_CONFIRM_OK), ButtonVariant.Danger, false, "cdm_confirm_ok"))
+    acts.push(DialogAction.make(label, CommandId.make(CMD_CONFIRM_OK), ButtonVariant.Danger, false, "cdm_confirm_ok"))
     var vw = b.frame_data.viewport.size.width
-    var dw = 480.0f
+    var dw = 440.0f
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var d = confirm_dialog(b, key_of("cdm_confirm_dialog", 146u64), DialogProps.make(true, app.confirm_title.to_view(), app.confirm_desc.to_view(), acts.as_span(), CommandId.make(CMD_CONFIRM_CANCEL), dw, 24.0f, true, true, true, "cdm_confirm_dialog"))
+    var d = cdm_dialog(b, key_of("cdm_confirm_dialog", 146u64), app.confirm_title.to_view(), app.confirm_desc.to_view(), acts.as_span(), CommandId.make(CMD_CONFIRM_CANCEL), dw, 0.0f, true, Role.AlertDialog, "cdm_confirm_dialog")
     b.child(root, d.root)
 }
 
 // ---- settings dialog -----------------------------------------------------
 func (app : &CdmUi) switch_view(b : &mut ViewBuilder, parent : NodeId, k : Key, label : string_view, cmd : u32, value : bool, tid : string_view) {
-    var sw = switch_control(b, k, SwitchProps.make(label, CommandId.make(cmd), value, false, tid))
-    b.child(parent, sw)
+    app.toggle_row(b, parent, k, label, value, cmd, tid)
 }
 
 // Every CdmSettings field that makes sense in the GUI has a control here.
@@ -1105,19 +1269,15 @@ func (app : &CdmUi) switch_view(b : &mut ViewBuilder, parent : NodeId, k : Key, 
 //   network_timeout -- legacy field the engine never reads (connect_timeout is
 //                      the one the HTTP client uses)
 func (app : &CdmUi) settings_general(b : &mut ViewBuilder, col : NodeId) {
-    var sec = form_section(b, key_of("cdm_settings_sec_general", 160u64), FormSectionProps.make("General", "Queue, engine, storage and window defaults.", "cdm_settings_sec_general"))
-    b.child(col, sec)
+    var sec = dlg_section(b, col, key_of("cdm_settings_sec_general", 160u64), "General", "Queue, engine, storage and window defaults.", "cdm_settings_sec_general")
     comptime if(def.linux) {
         app.field_browse_view(b, sec, k_set_dir(), "Download folder", app.set_dir.to_view(), "~/Downloads/cdm", "cdm_set_dir", CMD_BROWSE_DIR)
     } else {
         app.field_view(b, sec, k_set_dir(), "Download folder", app.set_dir.to_view(), "~/Downloads/cdm", "cdm_set_dir")
     }
-    app.field_view(b, sec, k_set_concurrent(), "Parallel downloads", app.set_concurrent.to_view(), "1-16", "cdm_set_concurrent")
-    app.field_view(b, sec, k_set_segments(), "Max segments", app.set_segments.to_view(), "1-16", "cdm_set_segments")
-    app.field_view(b, sec, k_set_min_segment(), "Min segment size bytes", app.set_min_segment.to_view(), "262144", "cdm_set_min_segment")
-    app.field_view(b, sec, k_set_speed(), "Global speed limit KB/s", app.set_speed.to_view(), "0 = unlimited", "cdm_set_speed")
-    app.field_view(b, sec, k_set_retries(), "Max retries", app.set_retries.to_view(), "-1 = infinite", "cdm_set_retries")
-    app.field_view(b, sec, k_set_retry_delay(), "Retry delay ms", app.set_retry_delay.to_view(), "e.g. 1000", "cdm_set_retry_delay")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_concurrent(), "Parallel downloads", app.set_concurrent.to_view(), "1-16", "cdm_set_concurrent", k_set_segments(), "Max segments", app.set_segments.to_view(), "1-16", "cdm_set_segments")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_min_segment(), "Min segment size bytes", app.set_min_segment.to_view(), "262144", "cdm_set_min_segment", k_set_speed(), "Global speed limit KB/s", app.set_speed.to_view(), "0 = unlimited", "cdm_set_speed")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_retries(), "Max retries", app.set_retries.to_view(), "-1 = infinite", "cdm_set_retries", k_set_retry_delay(), "Retry delay ms", app.set_retry_delay.to_view(), "e.g. 1000", "cdm_set_retry_delay")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 200u64), "Resume interrupted downloads", CMD_SET_ENABLE_RESUME, app.set_enable_resume, "cdm_settings_enable_resume")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 201u64), "Allow segmented downloads", CMD_SET_ALLOW_SEGMENTS, app.set_allow_segments, "cdm_settings_allow_segments")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 202u64), "Sort into category folders", CMD_SET_USE_CATEGORIES, app.set_use_categories, "cdm_settings_use_categories")
@@ -1130,40 +1290,26 @@ func (app : &CdmUi) settings_general(b : &mut ViewBuilder, col : NodeId) {
 
     var dup_opts = vector<string_view>()
     dup_opts.push("Rename"); dup_opts.push("Overwrite"); dup_opts.push("Skip")
-    var dup_row = b.row(key_of("cdm_settings_dup_row", 119u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
-    var dup_lbl = b.text(key_of("cdm_settings_dup_label", 120u64), "Duplicate names", Style.new().text(TextRole.Label).foreground(ColorToken.OnSurface))
-    b.child(dup_row, dup_lbl)
-    var dup_seg = segmented_control(b, key_of("cdm_settings_dup", 121u64), SegmentedControlProps.make(dup_opts.as_span(), app.set_duplicate as u32, CommandId.make(CMD_DUPLICATE_BASE), false, "cdm_settings_dup"))
-    b.child(dup_row, dup_seg)
-    b.child(sec, dup_row)
+    app.segment_row(b, sec, key_of("cdm_settings_dup_row", 119u64), "Duplicate names", dup_opts.as_span(), app.set_duplicate as u32, CMD_DUPLICATE_BASE, "cdm_settings_dup")
 
     app.switch_view(b, sec, key_of("cdm_settings_auto_resume", 122u64), "Auto-resume failed downloads", CMD_AUTO_RESUME, app.set_auto_resume, "cdm_settings_auto_resume")
 
     var theme_opts = vector<string_view>()
     theme_opts.push("Light"); theme_opts.push("Dark")
-    var theme_row = b.row(key_of("cdm_settings_theme_row", 161u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
-    var theme_lbl = b.text(key_of("cdm_settings_theme_label", 162u64), "Theme", Style.new().text(TextRole.Label).foreground(ColorToken.OnSurface))
-    b.child(theme_row, theme_lbl)
     var theme_idx : u32 = 0u32
     if(app.set_theme == 2u8) { theme_idx = 1u32 }
-    var theme_seg = segmented_control(b, key_of("cdm_settings_theme", 163u64), SegmentedControlProps.make(theme_opts.as_span(), theme_idx, CommandId.make(CMD_SET_THEME_BASE), false, "cdm_settings_theme"))
-    b.child(theme_row, theme_seg)
-    b.child(sec, theme_row)
+    app.segment_row(b, sec, key_of("cdm_settings_theme_row", 161u64), "Theme", theme_opts.as_span(), theme_idx, CMD_SET_THEME_BASE, "cdm_settings_theme")
 }
 
 func (app : &CdmUi) settings_categories(b : &mut ViewBuilder, col : NodeId) {
-    var sec = form_section(b, key_of("cdm_settings_sec_categories", 164u64), FormSectionProps.make("Categories", "Sub-folder per category. Empty = built-in default.", "cdm_settings_sec_categories"))
-    b.child(col, sec)
-    app.field_view(b, sec, k_set_cat_docs(), "Documents folder", app.set_cat_docs.to_view(), "Documents", "cdm_set_cat_docs")
-    app.field_view(b, sec, k_set_cat_programs(), "Programs folder", app.set_cat_programs.to_view(), "Programs", "cdm_set_cat_programs")
-    app.field_view(b, sec, k_set_cat_video(), "Video folder", app.set_cat_video.to_view(), "Video", "cdm_set_cat_video")
-    app.field_view(b, sec, k_set_cat_music(), "Music folder", app.set_cat_music.to_view(), "Music", "cdm_set_cat_music")
+    var sec = dlg_section(b, col, key_of("cdm_settings_sec_categories", 164u64), "Categories", "Sub-folder per category. Empty = built-in default.", "cdm_settings_sec_categories")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_cat_docs(), "Documents folder", app.set_cat_docs.to_view(), "Documents", "cdm_set_cat_docs", k_set_cat_programs(), "Programs folder", app.set_cat_programs.to_view(), "Programs", "cdm_set_cat_programs")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_cat_video(), "Video folder", app.set_cat_video.to_view(), "Video", "cdm_set_cat_video", k_set_cat_music(), "Music folder", app.set_cat_music.to_view(), "Music", "cdm_set_cat_music")
     app.field_view(b, sec, k_set_cat_compressed(), "Compressed folder", app.set_cat_compressed.to_view(), "Compressed", "cdm_set_cat_compressed")
 }
 
 func (app : &CdmUi) settings_network(b : &mut ViewBuilder, col : NodeId) {
-    var sec = form_section(b, key_of("cdm_settings_sec_network", 165u64), FormSectionProps.make("Network", "HTTP client behaviour, headers and proxy.", "cdm_settings_sec_network"))
-    b.child(col, sec)
+    var sec = dlg_section(b, col, key_of("cdm_settings_sec_network", 165u64), "Network", "HTTP client behaviour, headers and proxy.", "cdm_settings_sec_network")
     app.field_view(b, sec, k_set_user_agent(), "User agent", app.set_user_agent.to_view(), "Empty = default", "cdm_set_user_agent")
     app.field_view(b, sec, k_set_referer(), "Referer header", app.set_referer.to_view(), "Empty = none", "cdm_set_referer")
     app.field_view(b, sec, k_set_auth(), "Authorization header", app.set_auth.to_view(), "e.g. Bearer abc123", "cdm_set_auth")
@@ -1177,16 +1323,13 @@ func (app : &CdmUi) settings_network(b : &mut ViewBuilder, col : NodeId) {
 }
 
 func (app : &CdmUi) settings_limits(b : &mut ViewBuilder, col : NodeId) {
-    var sec = form_section(b, key_of("cdm_settings_sec_limits", 167u64), FormSectionProps.make("Limits", "Safety stops for size, disk space and speed.", "cdm_settings_sec_limits"))
-    b.child(col, sec)
-    app.field_view(b, sec, k_set_max_size(), "Max download size bytes", app.set_max_size.to_view(), "0 = unlimited", "cdm_set_max_size")
-    app.field_view(b, sec, k_set_min_disk(), "Min disk space MB", app.set_min_disk.to_view(), "0 = unchecked", "cdm_set_min_disk")
+    var sec = dlg_section(b, col, key_of("cdm_settings_sec_limits", 167u64), "Limits", "Safety stops for size, disk space and speed.", "cdm_settings_sec_limits")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_max_size(), "Max download size bytes", app.set_max_size.to_view(), "0 = unlimited", "cdm_set_max_size", k_set_min_disk(), "Min disk space MB", app.set_min_disk.to_view(), "0 = unchecked", "cdm_set_min_disk")
     app.field_view(b, sec, k_set_per_limit(), "Per-download limit KB/s", app.set_per_limit.to_view(), "0 = unlimited", "cdm_set_per_limit")
 }
 
 func (app : &CdmUi) settings_files(b : &mut ViewBuilder, col : NodeId) {
-    var sec = form_section(b, key_of("cdm_settings_sec_files", 340u64), FormSectionProps.make("Files", "Naming, verification and finished-file handling.", "cdm_settings_sec_files"))
-    b.child(col, sec)
+    var sec = dlg_section(b, col, key_of("cdm_settings_sec_files", 340u64), "Files", "Naming, verification and finished-file handling.", "cdm_settings_sec_files")
     app.field_view(b, sec, k_set_filename_template(), "Filename template", app.set_filename_template.to_view(), "{name}.{ext}", "cdm_set_filename_template")
     app.field_view(b, sec, k_set_checksum(), "Checksum", app.set_checksum.to_view(), "md5:... or sha256:...", "cdm_set_checksum")
     comptime if(def.linux) {
@@ -1197,20 +1340,17 @@ func (app : &CdmUi) settings_files(b : &mut ViewBuilder, col : NodeId) {
 }
 
 func (app : &CdmUi) settings_automation(b : &mut ViewBuilder, col : NodeId) {
-    var sec = form_section(b, key_of("cdm_settings_sec_automation", 341u64), FormSectionProps.make("Automation", "Notifications, history, clipboard and the scheduler.", "cdm_settings_sec_automation"))
-    b.child(col, sec)
+    var sec = dlg_section(b, col, key_of("cdm_settings_sec_automation", 341u64), "Automation", "Notifications, history, clipboard and the scheduler.", "cdm_settings_sec_automation")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 203u64), "Desktop notifications", CMD_SET_NOTIFICATIONS, app.set_notifications, "cdm_settings_notifications")
     app.field_view(b, sec, k_set_language(), "Language", app.set_language.to_view(), "Empty = system", "cdm_set_language")
     app.field_view(b, sec, k_set_max_history(), "Max history items", app.set_max_history.to_view(), "0 = unlimited", "cdm_set_max_history")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 204u64), "Monitor clipboard for URLs", CMD_SET_CLIPBOARD, app.set_clipboard, "cdm_settings_clipboard")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 205u64), "Enable download scheduler", CMD_SET_SCHEDULER, app.set_scheduler, "cdm_settings_scheduler")
-    app.field_view(b, sec, k_set_sched_start(), "Scheduler start HH:MM", app.set_sched_start.to_view(), "e.g. 01:00", "cdm_set_sched_start")
-    app.field_view(b, sec, k_set_sched_end(), "Scheduler end HH:MM", app.set_sched_end.to_view(), "e.g. 07:00", "cdm_set_sched_end")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_sched_start(), "Scheduler start HH:MM", app.set_sched_start.to_view(), "e.g. 01:00", "cdm_set_sched_start", k_set_sched_end(), "Scheduler end HH:MM", app.set_sched_end.to_view(), "e.g. 07:00", "cdm_set_sched_end")
 }
 
 func (app : &CdmUi) settings_post(b : &mut ViewBuilder, col : NodeId) {
-    var sec = form_section(b, key_of("cdm_settings_sec_post", 168u64), FormSectionProps.make("Post-processing", "Runs after a download completes.", "cdm_settings_sec_post"))
-    b.child(col, sec)
+    var sec = dlg_section(b, col, key_of("cdm_settings_sec_post", 168u64), "Post-processing", "Runs after a download completes.", "cdm_settings_sec_post")
     app.field_view(b, sec, k_set_post_cmd(), "Post-download command", app.set_post_cmd.to_view(), "Empty = none", "cdm_set_post_cmd")
     app.field_view(b, sec, k_set_ff_vcodec(), "ffmpeg video codec", app.set_ff_vcodec.to_view(), "h264 / h265 / vp9 / av1", "cdm_set_ff_vcodec")
     app.field_view(b, sec, k_set_ff_acodec(), "ffmpeg audio codec", app.set_ff_acodec.to_view(), "aac / mp3 / opus", "cdm_set_ff_acodec")
@@ -1218,40 +1358,28 @@ func (app : &CdmUi) settings_post(b : &mut ViewBuilder, col : NodeId) {
 }
 
 func (app : &CdmUi) settings_youtube(b : &mut ViewBuilder, col : NodeId) {
-    var sec = form_section(b, key_of("cdm_settings_sec_youtube", 169u64), FormSectionProps.make("YouTube", "yt-dlp defaults.", "cdm_settings_sec_youtube"))
-    b.child(col, sec)
-    app.field_view(b, sec, k_set_yt_quality(), "Quality", app.set_yt_quality.to_view(), "best / 1080 / worst", "cdm_set_yt_quality")
-    app.field_view(b, sec, k_set_yt_format(), "Format", app.set_yt_format.to_view(), "video+audio", "cdm_set_yt_format")
+    var sec = dlg_section(b, col, key_of("cdm_settings_sec_youtube", 169u64), "YouTube", "yt-dlp defaults.", "cdm_settings_sec_youtube")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_quality(), "Quality", app.set_yt_quality.to_view(), "best / 1080 / worst", "cdm_set_yt_quality", k_set_yt_format(), "Format", app.set_yt_format.to_view(), "video+audio", "cdm_set_yt_format")
     app.switch_view(b, sec, key_of("cdm_settings_yt_audio", 170u64), "Audio only", CMD_SET_YT_AUDIO_ONLY, app.set_yt_audio_only, "cdm_settings_yt_audio")
-    app.field_view(b, sec, k_set_yt_max(), "Max playlist items", app.set_yt_max.to_view(), "0 = unlimited", "cdm_set_yt_max")
-    app.field_view(b, sec, k_set_yt_proxy(), "yt-dlp proxy", app.set_yt_proxy.to_view(), "socks5://host:port", "cdm_set_yt_proxy")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_max(), "Max playlist items", app.set_yt_max.to_view(), "0 = unlimited", "cdm_set_yt_max", k_set_yt_proxy(), "yt-dlp proxy", app.set_yt_proxy.to_view(), "socks5://host:port", "cdm_set_yt_proxy")
     app.field_view(b, sec, k_set_yt_output(), "Output template", app.set_yt_output.to_view(), "%(title)s.%(ext)s", "cdm_set_yt_output")
-    app.field_view(b, sec, k_set_yt_audio_format(), "Audio format", app.set_yt_audio_format.to_view(), "mp3 / aac / flac / opus", "cdm_set_yt_audio_format")
-    app.field_view(b, sec, k_set_yt_audio_quality(), "Audio quality", app.set_yt_audio_quality.to_view(), "0 = best, 10 = worst", "cdm_set_yt_audio_quality")
-    app.field_view(b, sec, k_set_yt_recode(), "Recode video to", app.set_yt_recode.to_view(), "Empty = keep original", "cdm_set_yt_recode")
-    app.field_view(b, sec, k_set_yt_merge(), "Merge output format", app.set_yt_merge.to_view(), "mp4 / mkv / webm", "cdm_set_yt_merge")
-    app.field_view(b, sec, k_set_yt_pl_start(), "Playlist start", app.set_yt_pl_start.to_view(), "0 = first", "cdm_set_yt_pl_start")
-    app.field_view(b, sec, k_set_yt_pl_end(), "Playlist end", app.set_yt_pl_end.to_view(), "0 = all", "cdm_set_yt_pl_end")
-    app.field_view(b, sec, k_set_yt_pl_items(), "Playlist items", app.set_yt_pl_items.to_view(), "1,2,5-10", "cdm_set_yt_pl_items")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_audio_format(), "Audio format", app.set_yt_audio_format.to_view(), "mp3 / aac / flac / opus", "cdm_set_yt_audio_format", k_set_yt_audio_quality(), "Audio quality", app.set_yt_audio_quality.to_view(), "0 = best, 10 = worst", "cdm_set_yt_audio_quality")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_recode(), "Recode video to", app.set_yt_recode.to_view(), "Empty = keep original", "cdm_set_yt_recode", k_set_yt_merge(), "Merge output format", app.set_yt_merge.to_view(), "mp4 / mkv / webm", "cdm_set_yt_merge")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_pl_start(), "Playlist start", app.set_yt_pl_start.to_view(), "0 = first", "cdm_set_yt_pl_start", k_set_yt_pl_end(), "Playlist end", app.set_yt_pl_end.to_view(), "0 = all", "cdm_set_yt_pl_end")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_pl_items(), "Playlist items", app.set_yt_pl_items.to_view(), "1,2,5-10", "cdm_set_yt_pl_items", k_set_yt_geo_country(), "Geo-bypass country", app.set_yt_geo_country.to_view(), "e.g. US", "cdm_set_yt_geo_country")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 218u64), "Geo-restriction bypass", CMD_SET_YT_GEO_BYPASS, app.set_yt_geo_bypass, "cdm_settings_yt_geo_bypass")
-    app.field_view(b, sec, k_set_yt_geo_country(), "Geo-bypass country", app.set_yt_geo_country.to_view(), "e.g. US", "cdm_set_yt_geo_country")
-    app.field_view(b, sec, k_set_yt_extractor_retries(), "Extractor retries", app.set_yt_extractor_retries.to_view(), "3", "cdm_set_yt_extractor_retries")
-    app.field_view(b, sec, k_set_yt_socket_timeout(), "Socket timeout s", app.set_yt_socket_timeout.to_view(), "30", "cdm_set_yt_socket_timeout")
-    app.field_view(b, sec, k_set_yt_username(), "YouTube username", app.set_yt_username.to_view(), "Empty = anonymous", "cdm_set_yt_username")
-    app.field_view(b, sec, k_set_yt_password(), "YouTube password", app.set_yt_password.to_view(), "Stored in plain text", "cdm_set_yt_password")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_extractor_retries(), "Extractor retries", app.set_yt_extractor_retries.to_view(), "3", "cdm_set_yt_extractor_retries", k_set_yt_socket_timeout(), "Socket timeout s", app.set_yt_socket_timeout.to_view(), "30", "cdm_set_yt_socket_timeout")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_username(), "YouTube username", app.set_yt_username.to_view(), "Empty = anonymous", "cdm_set_yt_username", k_set_yt_password(), "YouTube password", app.set_yt_password.to_view(), "Stored in plain text", "cdm_set_yt_password")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 219u64), "Use .netrc credentials", CMD_SET_YT_NETRC, app.set_yt_netrc, "cdm_settings_yt_netrc")
-    app.field_view(b, sec, k_set_yt_exec(), "Run command after download", app.set_yt_exec.to_view(), "Empty = none", "cdm_set_yt_exec")
-    app.field_view(b, sec, k_set_yt_ffmpeg(), "ffmpeg location", app.set_yt_ffmpeg.to_view(), "Empty = auto", "cdm_set_yt_ffmpeg")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_exec(), "Run command after download", app.set_yt_exec.to_view(), "Empty = none", "cdm_set_yt_exec", k_set_yt_ffmpeg(), "ffmpeg location", app.set_yt_ffmpeg.to_view(), "Empty = auto", "cdm_set_yt_ffmpeg")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 220u64), "Remove sponsor segments", CMD_SET_YT_REMOVE_SPONSORBLOCK, app.set_yt_remove_sponsorblock, "cdm_settings_yt_sponsorblock")
-    app.field_view(b, sec, k_set_yt_sb_mark(), "Mark sponsor segments", app.set_yt_sb_mark.to_view(), "e.g. sponsor,selfpromo", "cdm_set_yt_sb_mark")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_sb_mark(), "Mark sponsor segments", app.set_yt_sb_mark.to_view(), "e.g. sponsor,selfpromo", "cdm_set_yt_sb_mark", k_set_yt_trim(), "Filename length limit", app.set_yt_trim.to_view(), "0 = unlimited", "cdm_set_yt_trim")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 216u64), "ASCII-only filenames", CMD_SET_YT_RESTRICT_FILENAMES, app.set_yt_restrict_filenames, "cdm_settings_yt_restrict")
-    app.field_view(b, sec, k_set_yt_trim(), "Filename length limit", app.set_yt_trim.to_view(), "0 = unlimited", "cdm_set_yt_trim")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 217u64), "Do not overwrite existing files", CMD_SET_YT_NO_OVERWRITES, app.set_yt_no_overwrites, "cdm_settings_yt_no_overwrites")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 208u64), "Download subtitles", CMD_SET_YT_WRITE_SUBS, app.set_yt_write_subs, "cdm_settings_yt_write_subs")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 209u64), "Include auto-generated subtitles", CMD_SET_YT_WRITE_AUTO_SUBS, app.set_yt_write_auto_subs, "cdm_settings_yt_auto_subs")
-    app.field_view(b, sec, k_set_yt_sub_langs(), "Subtitle languages", app.set_yt_sub_langs.to_view(), "en,ja,es", "cdm_set_yt_sub_langs")
+    app.field_pair(b, sec, UI_PAIR_W_SETTINGS, k_set_yt_sub_langs(), "Subtitle languages", app.set_yt_sub_langs.to_view(), "en,ja,es", "cdm_set_yt_sub_langs", k_set_yt_convert_subs(), "Convert subtitles to", app.set_yt_convert_subs.to_view(), "srt / vtt / ass", "cdm_set_yt_convert_subs")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 210u64), "Embed subtitles", CMD_SET_YT_EMBED_SUBS, app.set_yt_embed_subs, "cdm_settings_yt_embed_subs")
-    app.field_view(b, sec, k_set_yt_convert_subs(), "Convert subtitles to", app.set_yt_convert_subs.to_view(), "srt / vtt / ass", "cdm_set_yt_convert_subs")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 211u64), "Embed metadata", CMD_SET_YT_EMBED_METADATA, app.set_yt_embed_metadata, "cdm_settings_yt_embed_metadata")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 212u64), "Embed thumbnail", CMD_SET_YT_EMBED_THUMBNAIL, app.set_yt_embed_thumbnail, "cdm_settings_yt_embed_thumb")
     app.switch_view(b, sec, key_of("cdm_settings_sw", 213u64), "Write description file", CMD_SET_YT_WRITE_DESCRIPTION, app.set_yt_write_description, "cdm_settings_yt_write_desc")
@@ -1266,8 +1394,7 @@ func (app : &CdmUi) settings_youtube(b : &mut ViewBuilder, col : NodeId) {
 // dialog. The pickers are native GTK dialogs, so the buttons only exist on
 // Linux; the file I/O behind them is platform-neutral.
 func (app : &CdmUi) settings_backup(b : &mut ViewBuilder, col : NodeId) {
-    var sec = form_section(b, key_of("cdm_settings_sec_backup", 342u64), FormSectionProps.make("Backup", "Export the settings as JSON, or import a previously exported file.", "cdm_settings_sec_backup"))
-    b.child(col, sec)
+    var sec = dlg_section(b, col, key_of("cdm_settings_sec_backup", 342u64), "Backup", "Export the settings as JSON, or import a previously exported file.", "cdm_settings_sec_backup")
     var row = b.wrap(key_of("cdm_settings_backup_row", 343u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
     b.child(sec, row)
     comptime if(def.linux) {
@@ -1293,13 +1420,13 @@ func (app : &CdmUi) settings_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var vh = b.frame_data.viewport.size.height
     var dw = UI_DIALOG_WIDTH_SETTINGS
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var bh = vh - 190.0f
+    var bh = vh - 210.0f
     if(bh < 120.0f) { bh = 120.0f }
-    if(bh > 520.0f) { bh = 520.0f }
-    var d = dialog(b, key_of("cdm_settings_dialog", 117u64), DialogProps.make(true, "Settings", "Changes apply immediately and are saved to disk.", acts.as_span(), CommandId.make(CMD_SETTINGS_CANCEL), dw, bh, false, true, true, "cdm_settings_dialog"))
+    if(bh > 560.0f) { bh = 560.0f }
+    var d = cdm_dialog(b, key_of("cdm_settings_dialog", 117u64), "Settings", "Changes apply immediately and are saved to disk.", acts.as_span(), CommandId.make(CMD_SETTINGS_CANCEL), dw, bh, false, Role.Dialog, "cdm_settings_dialog")
     b.child(root, d.root)
     b.test_id(d.body, "cdm_settings_body")
-    var col = b.column(key_of("cdm_settings_form", 118u64), Style.new().width(Dim.Fill()).gap(Space.MD))
+    var col = b.column(key_of("cdm_settings_form", 118u64), Style.new().width(Dim.Fill()).gap(Space.XL))
     b.child(d.body, col)
 
     app.settings_general(b, col)
@@ -1312,10 +1439,7 @@ func (app : &CdmUi) settings_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     app.settings_youtube(b, col)
     app.settings_backup(b, col)
 
-    if(app.set_error.size() > 0u) {
-        var err = b.text(key_of("cdm_settings_error", 123u64), app.set_error.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.Danger).wrap(WrapMode.Wrap))
-        b.child(col, err)
-    }
+    inline_error(b, col, key_of("cdm_settings_error_row", 123u64), app.set_error.to_view(), "cdm_settings_error")
 }
 
 // ---- toast ---------------------------------------------------------------

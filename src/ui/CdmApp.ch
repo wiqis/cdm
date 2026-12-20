@@ -195,6 +195,9 @@ const YT_POLL_MS : u32 = 250u32
 const UI_HEADER_HEIGHT : float = 52.0f
 const UI_DIALOG_WIDTH_ADD : float = 540.0f
 const UI_DIALOG_WIDTH_SETTINGS : float = 560.0f
+// Half-width of a two-up field row: (dialog width - panel padding - gap) / 2.
+const UI_PAIR_W_ADD : float = 248.0f
+const UI_PAIR_W_SETTINGS : float = 258.0f
 const UI_ROW_SPINNER : float = 14.0f
 const UI_PROGRESS_HEIGHT : float = 8.0f
 

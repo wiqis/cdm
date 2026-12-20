@@ -16,15 +16,20 @@ func (app : &CdmUi) yt_choice_row(b : &mut ViewBuilder, parent : NodeId, key_id 
                                   label : string_view, selected : bool, cmd : CommandId,
                                   tid : string_view) {
     var bg = ColorToken.Transparent
-    if(selected) { bg = ColorToken.Selection }
-    var row = b.row(key_of("cdm_yt_choice", key_id), Style.new().width(Dim.Fill()).height(Dim.Px(30.0f)).padding_all(Space.XS).gap(Space.XS).align_items(Align.Center).background(bg).radius(Radius.SM))
-    var t = b.text(key_of("cdm_yt_choice_t", key_id), label, Style.new().width(Dim.Fill()).height(Dim.Px(20.0f)).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var fg = ColorToken.OnSurface
+    var mark = ColorToken.BorderStrong
+    if(selected) { bg = ColorToken.Selection; mark = ColorToken.Primary }
+    var row = b.row(key_of("cdm_yt_choice", key_id), Style.new().width(Dim.Fill()).height(Dim.Px(30.0f)).padding(Insets{left:8.0f,top:0.0f,right:8.0f,bottom:0.0f}).gap(Space.SM).align_items(Align.Center).background(bg).radius(Radius.SM))
+    b.child(parent, row)
+    var dot = b.row(key_of("cdm_yt_choice_dot", key_id), Style.new().width(Dim.Px(7.0f)).height(Dim.Px(7.0f)).radius(Radius.Full).background(mark))
+    b.child(row, dot)
+    var t = b.text(key_of("cdm_yt_choice_t", key_id), label, Style.new().width(Dim.Fill()).text(TextRole.Label).foreground(fg).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
     b.child(row, t)
     b.focusable(row, 0i32)
     if(cmd.is_valid()) { b.command(row, cmd) }
     if(tid.size() > 0u) { b.test_id(row, tid) }
+    b.state_style(row, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
     b.semantics(row, control_sem(Role.ListItem, label, false, false, selected))
-    b.child(parent, row)
 }
 
 func (app : &CdmUi) yt_label(b : &mut ViewBuilder, parent : NodeId, key_id : u64, text : string_view) {
@@ -39,18 +44,24 @@ func (app : &CdmUi) yt_status_line(b : &mut ViewBuilder, parent : NodeId, key_id
 
 func (app : &CdmUi) yt_entry_row(b : &mut ViewBuilder, parent : NodeId, key_id : u64,
                                  label : string_view, checked : bool, cmd : CommandId, tid : string_view) {
-    var text = string()
-    if(checked) { text.append_view("[x] ") } else { text.append_view("[ ] ") }
-    text.append_view(&label)
-    var bg = ColorToken.SurfaceRaised
-    var row = b.row(key_of("cdm_yt_entry_row", key_id), Style.new().width(Dim.Fill()).height(Dim.Px(30.0f)).padding_all(Space.XS).gap(Space.XS).align_items(Align.Center).background(bg).radius(Radius.SM))
-    var t = b.text(key_of("cdm_yt_entry_label", key_id), text.to_view(), Style.new().width(Dim.Fill()).height(Dim.Px(20.0f)).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
+    var row = b.row(key_of("cdm_yt_entry_row", key_id), Style.new().width(Dim.Fill()).height(Dim.Px(30.0f)).padding(Insets{left:6.0f,top:0.0f,right:6.0f,bottom:0.0f}).gap(Space.SM).align_items(Align.Center).radius(Radius.SM))
+    b.child(parent, row)
+    var box_bg = ColorToken.SurfaceRaised
+    var box_edge = ColorToken.BorderStrong
+    if(checked) { box_bg = ColorToken.Primary; box_edge = ColorToken.Primary }
+    var box = b.row(key_of("cdm_yt_entry_box", key_id), Style.new().width(Dim.Px(14.0f)).height(Dim.Px(14.0f)).align_items(Align.Center).justify(Justify.Center).background(box_bg).border(Border{width:1.0f,color:box_edge}).radius(Radius.XS))
+    b.child(row, box)
+    if(checked) {
+        var ck = icon(b, key_of("cdm_yt_entry_check", key_id), IconProps.make(cdm_icon(string_view::make("check")), "", Space.None, ColorToken.OnPrimary))
+        b.child(box, ck)
+    }
+    var t = b.text(key_of("cdm_yt_entry_label", key_id), label, Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16).text_overflow(TextOverflow.Ellipsis))
     b.child(row, t)
     b.focusable(row, 0i32)
     if(cmd.is_valid()) { b.command(row, cmd) }
     if(tid.size() > 0u) { b.test_id(row, tid) }
+    b.state_style(row, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
     b.semantics(row, control_sem(Role.Checkbox, label, false, checked, false))
-    b.child(parent, row)
 }
 
 // ---- YouTube dialog ------------------------------------------------------
@@ -67,41 +78,39 @@ func (app : &CdmUi) yt_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var vh = b.frame_data.viewport.size.height
     var dw = UI_DIALOG_WIDTH_SETTINGS
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var bh = vh - 190.0f
+    var bh = vh - 210.0f
     if(bh < 160.0f) { bh = 160.0f }
     if(bh > 520.0f) { bh = 520.0f }
-    var d = dialog(b, key_of("cdm_yt_dialog_key", KEY_NS_YT + 1u64), DialogProps.make(true, "YouTube", "Fetch a video or playlist, then download it.", acts.as_span(), CommandId.make(CMD_YT_CLOSE), dw, bh, false, true, true, "cdm_yt_dialog"))
+    var d = cdm_dialog(b, key_of("cdm_yt_dialog_key", KEY_NS_YT + 1u64), "YouTube", "Fetch a video or playlist, then download it.", acts.as_span(), CommandId.make(CMD_YT_CLOSE), dw, bh, false, Role.Dialog, "cdm_yt_dialog")
     b.child(root, d.root)
-    var yt_scroll = b.scroll(key_of("cdm_yt_scroll", KEY_NS_YT + 600u64), Style.new().width(Dim.Fill()).height(Dim.Fill()), Axis.Vertical)
-    b.child(d.body, yt_scroll)
-    var col = b.column(key_of("cdm_yt_form", KEY_NS_YT + 2u64), Style.new().width(Dim.Fill()).gap(Space.SM))
-    b.child(yt_scroll, col)
+    var col = b.column(key_of("cdm_yt_form", KEY_NS_YT + 2u64), Style.new().width(Dim.Fill()).gap(Space.LG))
+    b.child(d.body, col)
 
-    // URL row.
-    app.field_view(b, col, k_yt_url(), "YouTube URL", app.yt_url.to_view(), "https://youtube.com/watch?v=...", "cdm_yt_url")
+    // Source: URL field plus fetch / cancel.
+    var src = dlg_section(b, col, key_of("cdm_yt_sec_src", KEY_NS_YT + 600u64), "Source", "", "")
+    app.field_view(b, src, k_yt_url(), "YouTube URL", app.yt_url.to_view(), "https://youtube.com/watch?v=...", "cdm_yt_url")
     var url_actions = b.row(key_of("cdm_yt_url_actions", KEY_NS_YT + 3u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
-    b.child(col, url_actions)
+    b.child(src, url_actions)
 
     if(app.yt_loading) {
         var spin = spinner(b, key_of("cdm_yt_spinner", KEY_NS_YT + 4u64), SpinnerProps.make(UI_ROW_SPINNER, "Fetching info", FeedbackTone.Info, true, "cdm_yt_spinner"))
         b.child(url_actions, spin)
-        var lt = b.text(key_of("cdm_yt_loading_text", KEY_NS_YT + 5u64), "Fetching video info...", Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted))
+        var lt = b.text(key_of("cdm_yt_loading_text", KEY_NS_YT + 5u64), "Fetching video info…", Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted))
         b.child(url_actions, lt)
         var cb = button(b, key_of("cdm_yt_cancel_info", KEY_NS_YT + 6u64), ButtonProps.make("Cancel", CommandId.make(CMD_YT_CANCEL_INFO), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_yt_cancel_info"))
         b.child(url_actions, cb)
     } else {
-        var fb = button(b, key_of("cdm_yt_fetch", KEY_NS_YT + 7u64), ButtonProps.make("Fetch info", CommandId.make(CMD_YT_FETCH), ButtonVariant.Primary, ControlSize.Sm, 0u32, false, false, "cdm_yt_fetch"))
+        var fb = button(b, key_of("cdm_yt_fetch", KEY_NS_YT + 7u64), ButtonProps.make("Fetch info", CommandId.make(CMD_YT_FETCH), ButtonVariant.Secondary, ControlSize.Sm, 0u32, false, false, "cdm_yt_fetch"))
         b.child(url_actions, fb)
     }
-
-    if(app.yt_error.size() > 0u) {
-        var al = alert(b, key_of("cdm_yt_error", KEY_NS_YT + 8u64), AlertProps.make("Could not fetch info", CommandId.make(0u32), CommandId.make(0u32), app.yt_error.to_view(), FeedbackTone.Danger, FeedbackVariant.Soft, ControlSize.Sm, "", "", "cdm_yt_error"))
-        b.child(col, al)
-    }
+    inline_error(b, src, key_of("cdm_yt_error_row", KEY_NS_YT + 8u64), app.yt_error.to_view(), "cdm_yt_error")
 
     if(app.yt_has_info) {
-        var title_node = b.text(key_of("cdm_yt_title", KEY_NS_YT + 9u64), app.yt_title.to_view(), Style.new().width(Dim.Fill()).text(TextRole.BodyStrong).foreground(ColorToken.OnSurface).wrap(WrapMode.Wrap))
-        b.child(col, title_node)
+        var info = dlg_section(b, col, key_of("cdm_yt_sec_info", KEY_NS_YT + 601u64), "Details", "", "")
+        var card = b.column(key_of("cdm_yt_info_card", KEY_NS_YT + 602u64), Style.new().width(Dim.Fill()).padding_all(Space.SM).gap(Space.XXS).background(ColorToken.SurfaceSunken).radius(Radius.SM))
+        b.child(info, card)
+        var title_node = b.text(key_of("cdm_yt_title", KEY_NS_YT + 9u64), app.yt_title.to_view(), Style.new().width(Dim.Fill()).text(TextRole.BodyStrong).foreground(ColorToken.OnSurface).max_lines(2u16).text_overflow(TextOverflow.Ellipsis))
+        b.child(card, title_node)
         var meta = string()
         if(app.yt_duration.size() > 0u) { meta.append_view("Duration: "); meta.append_string(&app.yt_duration) }
         if(app.yt_is_playlist) {
@@ -114,7 +123,7 @@ func (app : &CdmUi) yt_dialog_view(b : &mut ViewBuilder, root : NodeId) {
         }
         if(meta.size() > 0u) {
             var mn = b.text(key_of("cdm_yt_meta", KEY_NS_YT + 10u64), meta.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).wrap(WrapMode.Wrap))
-            b.child(col, mn)
+            b.child(card, mn)
         }
 
         if(app.yt_is_playlist) { app.yt_playlist_section(b, col) }
@@ -123,20 +132,22 @@ func (app : &CdmUi) yt_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     }
 
     if(app.yt_downloading) {
+        var prog = dlg_section(b, col, key_of("cdm_yt_sec_prog", KEY_NS_YT + 603u64), "Progress", "", "")
         var pct = string(); pct.append_double(app.yt_dl_progress, 1); pct.append_view("%")
         var pb = progress_bar(b, key_of("cdm_yt_progress", KEY_NS_YT + 11u64), ProgressBarProps.make(app.yt_dl_progress as float, 100.0f, false, "YouTube download", pct.to_view(), true, FeedbackTone.Info, UI_PROGRESS_HEIGHT, "cdm_yt_progress"))
-        b.child(col, pb)
-        app.yt_status_line(b, col, KEY_NS_YT + 12u64, app.yt_dl_status.to_view())
-        if(app.yt_dl_error.size() > 0u) { app.yt_status_line(b, col, KEY_NS_YT + 13u64, app.yt_dl_error.to_view()) }
+        b.child(prog, pb)
+        app.yt_status_line(b, prog, KEY_NS_YT + 12u64, app.yt_dl_status.to_view())
+        inline_error(b, prog, key_of("cdm_yt_dl_error_row", KEY_NS_YT + 13u64), app.yt_dl_error.to_view(), "cdm_yt_dl_error")
     }
 }
 
 func (app : &CdmUi) yt_playlist_section(b : &mut ViewBuilder, parent : NodeId) {
+    var sec = dlg_section(b, parent, key_of("cdm_yt_sec_pl", KEY_NS_YT + 604u64), "Playlist", "Choose the videos to download.", "")
     var bar = b.row(key_of("cdm_yt_pl_bar", KEY_NS_YT + 20u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
-    b.child(parent, bar)
+    b.child(sec, bar)
     var sa = button(b, key_of("cdm_yt_sel_all", KEY_NS_YT + 21u64), ButtonProps.make("Select all", CommandId.make(CMD_YT_SELECT_ALL), ButtonVariant.Secondary, ControlSize.Sm, 0u32, false, false, "cdm_yt_sel_all"))
     b.child(bar, sa)
-    var da = button(b, key_of("cdm_yt_desel_all", KEY_NS_YT + 22u64), ButtonProps.make("Deselect all", CommandId.make(CMD_YT_DESELECT_ALL), ButtonVariant.Secondary, ControlSize.Sm, 0u32, false, false, "cdm_yt_desel_all"))
+    var da = button(b, key_of("cdm_yt_desel_all", KEY_NS_YT + 22u64), ButtonProps.make("Deselect all", CommandId.make(CMD_YT_DESELECT_ALL), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_yt_desel_all"))
     b.child(bar, da)
     var cnt = string()
     var n = string(); n.append_integer(app.selected_yt_entry_count() as bigint)
@@ -146,7 +157,7 @@ func (app : &CdmUi) yt_playlist_section(b : &mut ViewBuilder, parent : NodeId) {
     b.child(bar, cn)
 
     var list = b.column(key_of("cdm_yt_entries", KEY_NS_YT + 25u64), Style.new().width(Dim.Fill()).gap(Space.XXS))
-    b.child(parent, list)
+    b.child(sec, list)
     var i : size_t = 0u
     while(i < app.yt_entries.size()) {
         var e = app.yt_entries.get_ptr(i)
@@ -168,20 +179,19 @@ func (app : &CdmUi) yt_playlist_section(b : &mut ViewBuilder, parent : NodeId) {
 }
 
 func (app : &CdmUi) yt_formats_section(b : &mut ViewBuilder, parent : NodeId) {
+    var sec = dlg_section(b, parent, key_of("cdm_yt_sec_fmt", KEY_NS_YT + 605u64), "Format", "Pick the stream to download.", "")
     var modes = vector<string_view>()
     modes.push("Video + Audio"); modes.push("Video only"); modes.push("Audio only")
-    var mode_row = b.row(key_of("cdm_yt_mode_row", KEY_NS_YT + 30u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
-    b.child(parent, mode_row)
+    var mode_row = b.row(key_of("cdm_yt_mode_row", KEY_NS_YT + 30u64), Style.new().width(Dim.Fill()))
+    b.child(sec, mode_row)
     var seg = segmented_control(b, key_of("cdm_yt_mode", KEY_NS_YT + 31u64), SegmentedControlProps.make(modes.as_span(), app.yt_format_mode as u32, CommandId.make(CMD_YT_MODE_BASE), false, "cdm_yt_mode"))
     b.child(mode_row, seg)
-    var sw = switch_control(b, key_of("cdm_yt_auto_merge", KEY_NS_YT + 32u64), SwitchProps.make("Auto-merge video + audio", CommandId.make(CMD_YT_AUTO_MERGE), app.yt_auto_merge, false, "cdm_yt_auto_merge"))
-    b.child(parent, sw)
-    var sw2 = switch_control(b, key_of("cdm_yt_delete_sep", KEY_NS_YT + 33u64), SwitchProps.make("Delete separate files after merge", CommandId.make(CMD_YT_DELETE_SEPARATE), app.yt_delete_separate, false, "cdm_yt_delete_sep"))
-    b.child(parent, sw2)
+    app.toggle_row(b, sec, key_of("cdm_yt_auto_merge", KEY_NS_YT + 32u64), "Auto-merge video + audio", app.yt_auto_merge, CMD_YT_AUTO_MERGE, "cdm_yt_auto_merge")
+    app.toggle_row(b, sec, key_of("cdm_yt_delete_sep", KEY_NS_YT + 33u64), "Delete separate files after merge", app.yt_delete_separate, CMD_YT_DELETE_SEPARATE, "cdm_yt_delete_sep")
 
     if(app.yt_format_mode != 2u8) {
-        app.yt_label(b, parent, KEY_NS_YT + 34u64, "Video formats")
-        app.yt_choice_row(b, parent, KEY_NS_YT + 35u64, "Best quality (auto)", app.yt_selected_video < 0, CommandId.make(CMD_YT_VIDEO_BASE), "cdm_yt_video_best")
+        app.yt_label(b, sec, KEY_NS_YT + 34u64, "Video formats")
+        app.yt_choice_row(b, sec, KEY_NS_YT + 35u64, "Best quality (auto)", app.yt_selected_video < 0, CommandId.make(CMD_YT_VIDEO_BASE), "cdm_yt_video_best")
         var i : size_t = 0u
         while(i < app.yt_video_formats.size()) {
             var f = app.yt_video_formats.at_ref(i)
@@ -192,13 +202,13 @@ func (app : &CdmUi) yt_formats_section(b : &mut ViewBuilder, parent : NodeId) {
             // Stay inside the video command range; out-of-range rows render
             // without an action instead of colliding with the audio range.
             if((i as u32) + 1u32 < CMD_YT_VIDEO_CAP) { cmd = CommandId.make(CMD_YT_VIDEO_BASE + (i as u32) + 1u32) }
-            app.yt_choice_row(b, parent, KEY_NS_YT + 1000u64 + (i as u64), lbl.to_view(), app.yt_selected_video == i as int, cmd, tid.to_view())
+            app.yt_choice_row(b, sec, KEY_NS_YT + 1000u64 + (i as u64), lbl.to_view(), app.yt_selected_video == i as int, cmd, tid.to_view())
             i = i + 1u
         }
     }
     if(app.yt_format_mode == 2u8 || app.yt_audio_formats.size() > 0u) {
-        app.yt_label(b, parent, KEY_NS_YT + 9000u64, "Audio formats")
-        app.yt_choice_row(b, parent, KEY_NS_YT + 9001u64, "Best audio (auto)", app.yt_selected_audio < 0, CommandId.make(CMD_YT_AUDIO_BASE), "cdm_yt_audio_best")
+        app.yt_label(b, sec, KEY_NS_YT + 9000u64, "Audio formats")
+        app.yt_choice_row(b, sec, KEY_NS_YT + 9001u64, "Best audio (auto)", app.yt_selected_audio < 0, CommandId.make(CMD_YT_AUDIO_BASE), "cdm_yt_audio_best")
         var j : size_t = 0u
         while(j < app.yt_audio_formats.size()) {
             var af = app.yt_audio_formats.at_ref(j)
@@ -207,32 +217,29 @@ func (app : &CdmUi) yt_formats_section(b : &mut ViewBuilder, parent : NodeId) {
             atid.append_uinteger(j as ubigint)
             var acmd = CommandId.make(0u32)
             if((j as u32) + 1u32 < CMD_YT_AUDIO_CAP) { acmd = CommandId.make(CMD_YT_AUDIO_BASE + (j as u32) + 1u32) }
-            app.yt_choice_row(b, parent, KEY_NS_YT + 10000u64 + (j as u64), albl.to_view(), app.yt_selected_audio == j as int, acmd, atid.to_view())
+            app.yt_choice_row(b, sec, KEY_NS_YT + 10000u64 + (j as u64), albl.to_view(), app.yt_selected_audio == j as int, acmd, atid.to_view())
             j = j + 1u
         }
     }
 
-    app.yt_quality_row(b, parent, "Min quality", app.yt_min_quality, CMD_YT_MINQ_BASE, KEY_NS_YT + 300u64, "cdm_yt_minq")
-    app.yt_quality_row(b, parent, "Max quality", app.yt_max_quality, CMD_YT_MAXQ_BASE, KEY_NS_YT + 320u64, "cdm_yt_maxq")
+    app.yt_quality_row(b, sec, "Min quality", app.yt_min_quality, CMD_YT_MINQ_BASE, KEY_NS_YT + 300u64, "cdm_yt_minq")
+    app.yt_quality_row(b, sec, "Max quality", app.yt_max_quality, CMD_YT_MAXQ_BASE, KEY_NS_YT + 320u64, "cdm_yt_maxq")
 }
 
 func (app : &CdmUi) yt_quality_row(b : &mut ViewBuilder, parent : NodeId, label : string_view, current : int, base : u32, key_id : u64, tid : string_view) {
-    app.yt_label(b, parent, key_id, label)
     var opts = vector<string_view>()
     opts.push("Any"); opts.push("360p"); opts.push("480p"); opts.push("720p")
     opts.push("1080p"); opts.push("1440p"); opts.push("2160p")
     var idx = yt_quality_index(current) as u32
-    var seg = segmented_control(b, key_of("cdm_yt_q", key_id + 1u64), SegmentedControlProps.make(opts.as_span(), idx, CommandId.make(base), false, tid))
-    b.child(parent, seg)
+    app.segment_row(b, parent, key_of("cdm_yt_q", key_id + 1u64), label, opts.as_span(), idx, base, tid)
 }
 
 func (app : &CdmUi) yt_options_section(b : &mut ViewBuilder, parent : NodeId) {
     if(app.yt_is_playlist) {
-        app.yt_label(b, parent, KEY_NS_YT + 400u64, "Retries per video (link/merge failure)")
+        var sec = dlg_section(b, parent, key_of("cdm_yt_sec_opts", KEY_NS_YT + 606u64), "Options", "", "")
         var opts = vector<string_view>()
         opts.push("1"); opts.push("2"); opts.push("3"); opts.push("5"); opts.push("10")
-        var seg = segmented_control(b, key_of("cdm_yt_retries", KEY_NS_YT + 401u64), SegmentedControlProps.make(opts.as_span(), yt_retries_index(app.yt_max_retries) as u32, CommandId.make(CMD_YT_RETRIES_BASE), false, "cdm_yt_retries"))
-        b.child(parent, seg)
+        app.segment_row(b, sec, key_of("cdm_yt_retries", KEY_NS_YT + 401u64), "Retries per video", opts.as_span(), yt_retries_index(app.yt_max_retries) as u32, CMD_YT_RETRIES_BASE, "cdm_yt_retries")
     }
 }
 
@@ -244,23 +251,19 @@ func (app : &CdmUi) tool_block(b : &mut ViewBuilder, parent : NodeId, key_id : u
                               install_tid : string_view, progress_tid : string_view) {
     var installed = status.equals_view(string_view::make("installed"))
     var downloading = status.equals_view(string_view::make("downloading"))
-    var card = b.column(key_of("cdm_tools_block", key_id), Style.new().width(Dim.Fill()).padding_all(Space.SM).gap(Space.XS).background(ColorToken.SurfaceRaised).border(Border{width:1.0f,color:ColorToken.Border}).radius(Radius.MD))
+    var card = b.column(key_of("cdm_tools_block", key_id), Style.new().width(Dim.Fill()).padding_all(Space.MD).gap(Space.SM).background(ColorToken.SurfaceRaised).border(Border{width:1.0f,color:ColorToken.Border}).radius(Radius.MD))
     b.child(parent, card)
+
     var top = b.row(key_of("cdm_tools_block_top", key_id), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
     b.child(card, top)
     var tone = FeedbackTone.Danger
-    if(installed) { tone = FeedbackTone.Success }
-    else if(downloading) { tone = FeedbackTone.Info }
-    var label = string()
-    label.append_view(&name)
-    label.append_view(": ")
-    if(installed) { label.append_view("available") }
-    else if(downloading) { label.append_view("downloading") }
-    else { label.append_view("not available") }
-    var dot = status_dot(b, key_of("cdm_tools_dot", key_id), StatusDotProps.make(tone, label.to_view(), downloading, ""))
-    b.child(top, dot)
+    var state_label : string_view = "Not installed"
+    if(installed) { tone = FeedbackTone.Success; state_label = "Installed" }
+    else if(downloading) { tone = FeedbackTone.Info; state_label = "Downloading" }
     var nm = b.text(key_of("cdm_tools_name", key_id), name, Style.new().width(Dim.Fill()).text(TextRole.BodyStrong).foreground(ColorToken.OnSurface))
     b.child(top, nm)
+    var dot = status_dot(b, key_of("cdm_tools_dot", key_id), StatusDotProps.make(tone, state_label, downloading, ""))
+    b.child(top, dot)
     var btn_label : string_view = "Install"
     if(installed) { btn_label = "Update" }
     var ib = button(b, key_of("cdm_tools_install", key_id), ButtonProps.make(btn_label, CommandId.make(install_cmd), ButtonVariant.Secondary, ControlSize.Sm, 0u32, downloading, downloading, install_tid))
@@ -294,27 +297,26 @@ func (app : &CdmUi) tools_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var vh = b.frame_data.viewport.size.height
     var dw = UI_DIALOG_WIDTH_ADD
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var bh = vh - 220.0f
+    var bh = vh - 240.0f
     if(bh < 140.0f) { bh = 140.0f }
-    if(bh > 380.0f) { bh = 380.0f }
-    var d = dialog(b, key_of("cdm_tools_dialog_key", KEY_NS_YT + 500u64), DialogProps.make(true, "Tools", "yt-dlp downloads videos; ffmpeg merges video + audio.", acts.as_span(), CommandId.make(CMD_TOOLS_CLOSE), dw, bh, false, true, true, "cdm_tools_dialog"))
+    if(bh > 400.0f) { bh = 400.0f }
+    var d = cdm_dialog(b, key_of("cdm_tools_dialog_key", KEY_NS_YT + 500u64), "Tools", "yt-dlp downloads videos; ffmpeg merges video + audio.", acts.as_span(), CommandId.make(CMD_TOOLS_CLOSE), dw, bh, false, Role.Dialog, "cdm_tools_dialog")
     b.child(root, d.root)
-    var tools_scroll = b.scroll(key_of("cdm_tools_scroll", KEY_NS_YT + 601u64), Style.new().width(Dim.Fill()).height(Dim.Fill()), Axis.Vertical)
-    b.child(d.body, tools_scroll)
-    var col = b.column(key_of("cdm_tools_col", KEY_NS_YT + 501u64), Style.new().width(Dim.Fill()).gap(Space.SM))
-    b.child(tools_scroll, col)
+    var col = b.column(key_of("cdm_tools_col", KEY_NS_YT + 501u64), Style.new().width(Dim.Fill()).gap(Space.MD))
+    b.child(d.body, col)
 
     app.tool_block(b, col, KEY_NS_YT + 510u64, "yt-dlp", app.tools_yt_status.to_view(), app.tools_yt_path.to_view(), app.tools_yt_version.to_view(), app.tools_yt_error.to_view(), app.tools_yt_progress, CMD_TOOLS_INSTALL_YTDLP, "cdm_tools_yt_install", "cdm_tools_yt_progress")
     app.tool_block(b, col, KEY_NS_YT + 520u64, "ffmpeg", app.tools_ff_status.to_view(), app.tools_ff_path.to_view(), app.tools_ff_version.to_view(), app.tools_ff_error.to_view(), app.tools_ff_progress, CMD_TOOLS_INSTALL_FFMPEG, "cdm_tools_ff_install", "cdm_tools_ff_progress")
 
+    var ready_tone = FeedbackTone.Warning
     var ready_text : string_view = "Both tools ready"
-    if(!app.tools_both_ready) { ready_text = "Some tools are missing" }
-    var rn = b.text(key_of("cdm_tools_ready", KEY_NS_YT + 530u64), ready_text, Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface))
-    b.child(col, rn)
-    if(app.tools_error.size() > 0u) {
-        var en = b.text(key_of("cdm_tools_error", KEY_NS_YT + 531u64), app.tools_error.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.Danger).wrap(WrapMode.Wrap))
-        b.child(col, en)
-    }
+    if(app.tools_both_ready) { ready_tone = FeedbackTone.Success }
+    else { ready_text = "Some tools are missing" }
+    var ready_row = b.row(key_of("cdm_tools_ready_row", KEY_NS_YT + 533u64), Style.new().width(Dim.Fill()).gap(Space.XS).align_items(Align.Center))
+    b.child(col, ready_row)
+    var rdot = status_dot(b, key_of("cdm_tools_ready_dot", KEY_NS_YT + 534u64), StatusDotProps.make(ready_tone, ready_text, false, "cdm_tools_ready"))
+    b.child(ready_row, rdot)
+    inline_error(b, col, key_of("cdm_tools_error_row", KEY_NS_YT + 531u64), app.tools_error.to_view(), "cdm_tools_error")
     if(app.tools_downloading) {
         var pct = string(); pct.append_double(app.tools_dl_progress, 1); pct.append_view("%")
         var pb = progress_bar(b, key_of("cdm_tools_dl_progress", KEY_NS_YT + 532u64), ProgressBarProps.make(app.tools_dl_progress as float, 100.0f, false, "Tool install", pct.to_view(), true, FeedbackTone.Info, 6.0f, "cdm_tools_dl_progress"))
