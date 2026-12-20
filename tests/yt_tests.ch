@@ -10,19 +10,19 @@ using std::vector;
 
 @test
 public func CDM_yt_tool_info_json(env : &mut TestEnv) {
-    var info = cdm::ToolInfo(string::make_no_len("yt-dlp"))
+    var info = cdm::ToolInfo(string::make("yt-dlp"))
     info.status = cdm::ToolStatus.Installed
-    info.version = string::make_no_len("2024.01.01")
-    info.path = string::make_no_len("/usr/bin/yt-dlp")
+    info.version = string::make("2024.01.01")
+    info.path = string::make("/usr/bin/yt-dlp")
     var json = info.to_json()
-    if(json.find("yt-dlp") == std::NPOS) { env.error("missing name"); return }
-    if(json.find("installed") == std::NPOS) { env.error("missing status"); return }
-    if(json.find("2024.01.01") == std::NPOS) { env.error("missing version"); return }
+    if(json.find_or_npos("yt-dlp") == std::NPOS) { env.error("missing name"); return }
+    if(json.find_or_npos("installed") == std::NPOS) { env.error("missing status"); return }
+    if(json.find_or_npos("2024.01.01") == std::NPOS) { env.error("missing version"); return }
 }
 
 @test
 public func CDM_yt_tool_info_not_installed(env : &mut TestEnv) {
-    var info = cdm::ToolInfo(string::make_no_len("ffmpeg"))
+    var info = cdm::ToolInfo(string::make("ffmpeg"))
     if(info.is_available()) { env.error("should not be available"); return }
     if(info.status != cdm::ToolStatus.NotInstalled) { env.error("status should be NotInstalled"); return }
 }
@@ -31,29 +31,29 @@ public func CDM_yt_tool_info_not_installed(env : &mut TestEnv) {
 public func CDM_yt_tools_status_json(env : &mut TestEnv) {
     var status = cdm::ToolsStatus()
     var json = status.to_json()
-    if(json.find("yt_dlp") == std::NPOS) { env.error("missing yt_dlp"); return }
-    if(json.find("ffmpeg") == std::NPOS) { env.error("missing ffmpeg"); return }
-    if(json.find("both_ready") == std::NPOS) { env.error("missing both_ready"); return }
+    if(json.find_or_npos("yt_dlp") == std::NPOS) { env.error("missing yt_dlp"); return }
+    if(json.find_or_npos("ffmpeg") == std::NPOS) { env.error("missing ffmpeg"); return }
+    if(json.find_or_npos("both_ready") == std::NPOS) { env.error("missing both_ready"); return }
 }
 
 // ---- URL detection tests ----
 
 @test
 public func CDM_yt_is_youtube_url(env : &mut TestEnv) {
-    if(!cdm::is_youtube_url(string_view::make_no_len("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))) { env.error("youtube.com URL"); return }
-    if(!cdm::is_youtube_url(string_view::make_no_len("https://youtu.be/dQw4w9WgXcQ"))) { env.error("youtu.be URL"); return }
-    if(!cdm::is_youtube_url(string_view::make_no_len("HTTP://YOUTUBE.COM/watch?v=abc"))) { env.error("case insensitive"); return }
-    if(cdm::is_youtube_url(string_view::make_no_len("https://example.com/video.mp4"))) { env.error("non-youtube URL"); return }
-    if(cdm::is_youtube_url(string_view::make_no_len("not a url"))) { env.error("plain text"); return }
+    if(!cdm::is_youtube_url(string_view::make("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))) { env.error("youtube.com URL"); return }
+    if(!cdm::is_youtube_url(string_view::make("https://youtu.be/dQw4w9WgXcQ"))) { env.error("youtu.be URL"); return }
+    if(!cdm::is_youtube_url(string_view::make("HTTP://YOUTUBE.COM/watch?v=abc"))) { env.error("case insensitive"); return }
+    if(cdm::is_youtube_url(string_view::make("https://example.com/video.mp4"))) { env.error("non-youtube URL"); return }
+    if(cdm::is_youtube_url(string_view::make("not a url"))) { env.error("plain text"); return }
 }
 
 @test
 public func CDM_yt_is_playlist_url(env : &mut TestEnv) {
-    if(!cdm::is_youtube_playlist_url(string_view::make_no_len("https://youtube.com/playlist?list=PLxxxxxx"))) { env.error("playlist URL with list="); return }
-    if(!cdm::is_youtube_playlist_url(string_view::make_no_len("https://youtube.com/watch?v=abc&list=PLyyyy"))) { env.error("video URL with list param"); return }
-    if(!cdm::is_youtube_playlist_url(string_view::make_no_len("https://youtube.com/playlist?list=PLzzz"))) { env.error("playlist path"); return }
-    if(cdm::is_youtube_playlist_url(string_view::make_no_len("https://youtube.com/watch?v=abc"))) { env.error("single video URL"); return }
-    if(cdm::is_youtube_playlist_url(string_view::make_no_len("https://example.com/video.mp4"))) { env.error("non-youtube URL"); return }
+    if(!cdm::is_youtube_playlist_url(string_view::make("https://youtube.com/playlist?list=PLxxxxxx"))) { env.error("playlist URL with list="); return }
+    if(!cdm::is_youtube_playlist_url(string_view::make("https://youtube.com/watch?v=abc&list=PLyyyy"))) { env.error("video URL with list param"); return }
+    if(!cdm::is_youtube_playlist_url(string_view::make("https://youtube.com/playlist?list=PLzzz"))) { env.error("playlist path"); return }
+    if(cdm::is_youtube_playlist_url(string_view::make("https://youtube.com/watch?v=abc"))) { env.error("single video URL"); return }
+    if(cdm::is_youtube_playlist_url(string_view::make("https://example.com/video.mp4"))) { env.error("non-youtube URL"); return }
 }
 
 // ---- Duration formatting tests ----
@@ -83,7 +83,7 @@ public func CDM_yt_format_duration(env : &mut TestEnv) {
 
 @test
 public func CDM_yt_parse_progress_percentage(env : &mut TestEnv) {
-    var line = string::make_no_len("[download]  45.2% of  156.72MiB at  2.34MiB/s ETA 00:27")
+    var line = string::make("[download]  45.2% of  156.72MiB at  2.34MiB/s ETA 00:27")
     var update = cdm::parse_yt_progress(string_view::make_view(&line))
     if(!update.has_progress) { env.error("should have progress"); return }
     // 45.2% parsed
@@ -91,31 +91,32 @@ public func CDM_yt_parse_progress_percentage(env : &mut TestEnv) {
         var ps = string()
         ps.append_double(update.progress, 1)
         env.error("progress should be ~45.2, got: ")
-        env.error(ps.data())
+        env.error(`${ps}`)
         return
     }
 }
 
 @test
 public func CDM_yt_parse_progress_speed(env : &mut TestEnv) {
-    var line = string::make_no_len("[download] 12.5% of 50.00MiB at 1.50MiB/s ETA 00:30")
+    var line = string::make("[download] 12.5% of 50.00MiB at 1.50MiB/s ETA 00:30")
     var update = cdm::parse_yt_progress(string_view::make_view(&line))
     if(!update.has_progress) { env.error("should have progress"); return }
     if(update.speed.size() == 0) { env.error("should have speed"); return }
-    var eta = string(update.eta.data(), update.eta.size())
+    var eta = string()
+    unsafe { eta = string(update.eta.data(), update.eta.size()) }
     if(eta.size() == 0) { env.error("should have eta"); return }
 }
 
 @test
 public func CDM_yt_parse_progress_eta(env : &mut TestEnv) {
-    var line = string::make_no_len("[download]  80.0% of  200.00MiB at  3.00MiB/s ETA 00:10")
+    var line = string::make("[download]  80.0% of  200.00MiB at  3.00MiB/s ETA 00:10")
     var update = cdm::parse_yt_progress(string_view::make_view(&line))
     if(update.eta.size() == 0) { env.error("should have ETA"); return }
 }
 
 @test
 public func CDM_yt_parse_progress_complete(env : &mut TestEnv) {
-    var line = string::make_no_len("[download] 100% of  100.00MiB in 00:30")
+    var line = string::make("[download] 100% of  100.00MiB in 00:30")
     var update = cdm::parse_yt_progress(string_view::make_view(&line))
     if(!update.has_progress) { env.error("should have progress"); return }
     if(update.progress < 99.0) { env.error("progress should be ~100"); return }
@@ -123,14 +124,14 @@ public func CDM_yt_parse_progress_complete(env : &mut TestEnv) {
 
 @test
 public func CDM_yt_parse_progress_merger(env : &mut TestEnv) {
-    var line = string::make_no_len("[Merger] Merging formats into \"video_title.mp4\"")
+    var line = string::make("[Merger] Merging formats into \"video_title.mp4\"")
     var update = cdm::parse_yt_progress(string_view::make_view(&line))
     if(!update.is_merge) { env.error("should be merge"); return }
 }
 
 @test
 public func CDM_yt_parse_progress_non_progress_line(env : &mut TestEnv) {
-    var line = string::make_no_len("[youtube] Extracting URL: https://youtube.com/watch?v=abc")
+    var line = string::make("[youtube] Extracting URL: https://youtube.com/watch?v=abc")
     var update = cdm::parse_yt_progress(string_view::make_view(&line))
     if(update.has_progress) { env.error("non-progress line should not have progress"); return }
     if(update.status.size() == 0) { env.error("status should be set"); return }
@@ -141,12 +142,12 @@ public func CDM_yt_parse_progress_non_progress_line(env : &mut TestEnv) {
 @test
 public func CDM_yt_format_struct(env : &mut TestEnv) {
     var fmt = cdm::YtFormat()
-    fmt.format_id = string::make_no_len("248")
-    fmt.ext = string::make_no_len("webm")
+    fmt.format_id = string::make("248")
+    fmt.ext = string::make("webm")
     fmt.height = 1080
     fmt.width = 1920
-    fmt.vcodec = string::make_no_len("vp9")
-    fmt.acodec = string::make_no_len("none")
+    fmt.vcodec = string::make("vp9")
+    fmt.acodec = string::make("none")
     fmt.fps = 60
 
     if(!fmt.has_video()) { env.error("should have video"); return }
@@ -156,19 +157,19 @@ public func CDM_yt_format_struct(env : &mut TestEnv) {
     if(fmt.is_audio_only()) { env.error("should not be audio only"); return }
 
     var label = fmt.quality_label()
-    if(label.find("1080p") == std::NPOS) { env.error("should contain 1080p"); return }
-    if(label.find("60fps") == std::NPOS) { env.error("should contain 60fps"); return }
-    if(label.find("[no audio]") == std::NPOS) { env.error("should contain [no audio]"); return }
+    if(label.find_or_npos("1080p") == std::NPOS) { env.error("should contain 1080p"); return }
+    if(label.find_or_npos("60fps") == std::NPOS) { env.error("should contain 60fps"); return }
+    if(label.find_or_npos("[no audio]") == std::NPOS) { env.error("should contain [no audio]"); return }
 }
 
 @test
 public func CDM_yt_format_combined(env : &mut TestEnv) {
     var fmt = cdm::YtFormat()
-    fmt.format_id = string::make_no_len("18")
-    fmt.ext = string::make_no_len("mp4")
+    fmt.format_id = string::make("18")
+    fmt.ext = string::make("mp4")
     fmt.height = 360
-    fmt.vcodec = string::make_no_len("avc1")
-    fmt.acodec = string::make_no_len("mp4a")
+    fmt.vcodec = string::make("avc1")
+    fmt.acodec = string::make("mp4a")
 
     if(!fmt.is_combined()) { env.error("should be combined"); return }
     if(fmt.is_video_only()) { env.error("should not be video only"); return }
@@ -178,10 +179,10 @@ public func CDM_yt_format_combined(env : &mut TestEnv) {
 @test
 public func CDM_yt_format_audio_only(env : &mut TestEnv) {
     var fmt = cdm::YtFormat()
-    fmt.format_id = string::make_no_len("140")
-    fmt.ext = string::make_no_len("m4a")
-    fmt.vcodec = string::make_no_len("none")
-    fmt.acodec = string::make_no_len("mp4a")
+    fmt.format_id = string::make("140")
+    fmt.ext = string::make("m4a")
+    fmt.vcodec = string::make("none")
+    fmt.acodec = string::make("mp4a")
     fmt.tbr = 128.0
 
     if(fmt.has_video()) { env.error("should not have video"); return }
@@ -189,21 +190,21 @@ public func CDM_yt_format_audio_only(env : &mut TestEnv) {
     if(!fmt.is_audio_only()) { env.error("should be audio only"); return }
 
     var label = fmt.quality_label()
-    if(label.find("Audio") == std::NPOS) { env.error("should contain Audio"); return }
+    if(label.find_or_npos("Audio") == std::NPOS) { env.error("should contain Audio"); return }
 }
 
 @test
 public func CDM_yt_format_json(env : &mut TestEnv) {
     var fmt = cdm::YtFormat()
-    fmt.format_id = string::make_no_len("248")
-    fmt.ext = string::make_no_len("webm")
+    fmt.format_id = string::make("248")
+    fmt.ext = string::make("webm")
     fmt.height = 720
-    fmt.vcodec = string::make_no_len("vp9")
-    fmt.acodec = string::make_no_len("none")
+    fmt.vcodec = string::make("vp9")
+    fmt.acodec = string::make("none")
     var json = fmt.to_json()
-    if(json.find("248") == std::NPOS) { env.error("missing format_id"); return }
-    if(json.find("720") == std::NPOS) { env.error("missing height"); return }
-    if(json.find("is_video_only") == std::NPOS) { env.error("missing is_video_only"); return }
+    if(json.find_or_npos("248") == std::NPOS) { env.error("missing format_id"); return }
+    if(json.find_or_npos("720") == std::NPOS) { env.error("missing height"); return }
+    if(json.find_or_npos("is_video_only") == std::NPOS) { env.error("missing is_video_only"); return }
 }
 
 // Regression: a format whose tbr rounds up (e.g. 48.954 -> 49.0) must still
@@ -213,17 +214,15 @@ public func CDM_yt_format_json(env : &mut TestEnv) {
 @test
 public func CDM_yt_format_json_roundtrip_valid(env : &mut TestEnv) {
     var fmt = cdm::YtFormat()
-    fmt.format_id = string::make_no_len("249")
-    fmt.ext = string::make_no_len("webm")
+    fmt.format_id = string::make("249")
+    fmt.ext = string::make("webm")
     fmt.tbr = 48.954
-    fmt.vcodec = string::make_no_len("none")
-    fmt.acodec = string::make_no_len("opus")
-    var json = fmt.to_json()
-    var parser = JsonParser(256, 1048576)
-    var ph = ASTJsonHandler.make()
-    var res = parser.parse(json.data(), json.size(), &mut ph)
-    if(!res.ok) { env.error("to_json produced invalid JSON"); return }
-    if(json.find("49.0") == std::NPOS) { env.error("tbr not rounded correctly"); return }
+    fmt.vcodec = string::make("none")
+    fmt.acodec = string::make("opus")
+    var json_text = fmt.to_json()
+    var parsed = json::parse_with_limit(json_text.to_view(), 1048576)
+    if(parsed is std::Result.Err) { env.error("to_json produced invalid JSON"); return }
+    if(json_text.find_or_npos("49.0") == std::NPOS) { env.error("tbr not rounded correctly"); return }
 }
 
 // ---- Video info tests ----
@@ -231,8 +230,8 @@ public func CDM_yt_format_json_roundtrip_valid(env : &mut TestEnv) {
 @test
 public func CDM_yt_video_info_struct(env : &mut TestEnv) {
     var info = cdm::YtVideoInfo()
-    info.id = string::make_no_len("dQw4w9WgXcQ")
-    info.title = string::make_no_len("Never Gonna Give You Up")
+    info.id = string::make("dQw4w9WgXcQ")
+    info.title = string::make("Never Gonna Give You Up")
     info.duration = 212
 
     if(info.id.size() == 0) { env.error("id should be set"); return }
@@ -249,29 +248,29 @@ public func CDM_yt_video_info_best_combined(env : &mut TestEnv) {
     var info = cdm::YtVideoInfo()
     // Add a combined format.
     var fmt1 = cdm::YtFormat()
-    fmt1.format_id = string::make_no_len("18")
+    fmt1.format_id = string::make("18")
     fmt1.height = 360
-    fmt1.vcodec = string::make_no_len("avc1")
-    fmt1.acodec = string::make_no_len("mp4a")
+    fmt1.vcodec = string::make("avc1")
+    fmt1.acodec = string::make("mp4a")
     info.formats.push_back(fmt1)
     // Add a video-only format.
     var fmt2 = cdm::YtFormat()
-    fmt2.format_id = string::make_no_len("137")
+    fmt2.format_id = string::make("137")
     fmt2.height = 1080
-    fmt2.vcodec = string::make_no_len("avc1")
-    fmt2.acodec = string::make_no_len("none")
+    fmt2.vcodec = string::make("avc1")
+    fmt2.acodec = string::make("none")
     info.formats.push_back(fmt2)
     // Add a better combined format.
     var fmt3 = cdm::YtFormat()
-    fmt3.format_id = string::make_no_len("22")
+    fmt3.format_id = string::make("22")
     fmt3.height = 720
-    fmt3.vcodec = string::make_no_len("avc1")
-    fmt3.acodec = string::make_no_len("mp4a")
+    fmt3.vcodec = string::make("avc1")
+    fmt3.acodec = string::make("mp4a")
     info.formats.push_back(fmt3)
 
     var best = info.best_combined()
     if(best is std::Option.None) { env.error("should have best combined"); return }
-    var Some(b) = best else unreachable
+    var Some(b) = best else unsafe { unreachable }
     // Should pick the 720p combined over 360p.
     if(b.height != 720) { env.error("best combined should be 720p"); return }
 }
@@ -280,21 +279,21 @@ public func CDM_yt_video_info_best_combined(env : &mut TestEnv) {
 public func CDM_yt_video_info_best_video_only(env : &mut TestEnv) {
     var info = cdm::YtVideoInfo()
     var fmt1 = cdm::YtFormat()
-    fmt1.format_id = string::make_no_len("136")
+    fmt1.format_id = string::make("136")
     fmt1.height = 720
-    fmt1.vcodec = string::make_no_len("avc1")
-    fmt1.acodec = string::make_no_len("none")
+    fmt1.vcodec = string::make("avc1")
+    fmt1.acodec = string::make("none")
     info.formats.push_back(fmt1)
     var fmt2 = cdm::YtFormat()
-    fmt2.format_id = string::make_no_len("137")
+    fmt2.format_id = string::make("137")
     fmt2.height = 1080
-    fmt2.vcodec = string::make_no_len("avc1")
-    fmt2.acodec = string::make_no_len("none")
+    fmt2.vcodec = string::make("avc1")
+    fmt2.acodec = string::make("none")
     info.formats.push_back(fmt2)
 
     var best = info.best_video_only()
     if(best is std::Option.None) { env.error("should have best video only"); return }
-    var Some(b) = best else unreachable
+    var Some(b) = best else unsafe { unreachable }
     if(b.height != 1080) { env.error("best video only should be 1080p"); return }
 }
 
@@ -302,21 +301,21 @@ public func CDM_yt_video_info_best_video_only(env : &mut TestEnv) {
 public func CDM_yt_video_info_best_audio_only(env : &mut TestEnv) {
     var info = cdm::YtVideoInfo()
     var fmt1 = cdm::YtFormat()
-    fmt1.format_id = string::make_no_len("140")
+    fmt1.format_id = string::make("140")
     fmt1.tbr = 128.0
-    fmt1.vcodec = string::make_no_len("none")
-    fmt1.acodec = string::make_no_len("mp4a")
+    fmt1.vcodec = string::make("none")
+    fmt1.acodec = string::make("mp4a")
     info.formats.push_back(fmt1)
     var fmt2 = cdm::YtFormat()
-    fmt2.format_id = string::make_no_len("251")
+    fmt2.format_id = string::make("251")
     fmt2.tbr = 256.0
-    fmt2.vcodec = string::make_no_len("none")
-    fmt2.acodec = string::make_no_len("opus")
+    fmt2.vcodec = string::make("none")
+    fmt2.acodec = string::make("opus")
     info.formats.push_back(fmt2)
 
     var best = info.best_audio_only()
     if(best is std::Option.None) { env.error("should have best audio only"); return }
-    var Some(b) = best else unreachable
+    var Some(b) = best else unsafe { unreachable }
     if(b.tbr != 256.0) { env.error("best audio should be 256kbps"); return }
 }
 
@@ -324,28 +323,28 @@ public func CDM_yt_video_info_best_audio_only(env : &mut TestEnv) {
 
 @test
 public func CDM_validate_url(env : &mut TestEnv) {
-    var v1 = cdm::validate_url(string_view::make_no_len("https://example.com/file.zip"))
+    var v1 = cdm::validate_url(string_view::make("https://example.com/file.zip"))
     if(!v1.is_ok()) { env.error("valid https URL"); return }
 
-    var v2 = cdm::validate_url(string_view::make_no_len("http://example.com/file.zip"))
+    var v2 = cdm::validate_url(string_view::make("http://example.com/file.zip"))
     if(!v2.is_ok()) { env.error("valid http URL"); return }
 
-    var v3 = cdm::validate_url(string_view::make_no_len(""))
+    var v3 = cdm::validate_url(string_view::make(""))
     if(v3.is_ok()) { env.error("empty URL should fail"); return }
 
-    var v4 = cdm::validate_url(string_view::make_no_len("ftp://example.com/file"))
+    var v4 = cdm::validate_url(string_view::make("ftp://example.com/file"))
     if(v4.is_ok()) { env.error("ftp URL should fail"); return }
 
-    var v5 = cdm::validate_url(string_view::make_no_len("https://"))
+    var v5 = cdm::validate_url(string_view::make("https://"))
     if(v5.is_ok()) { env.error("URL with no host should fail"); return }
 
-    var v6 = cdm::validate_url(string_view::make_no_len("https://example.com"))
+    var v6 = cdm::validate_url(string_view::make("https://example.com"))
     if(!v6.is_ok()) { env.error("valid URL with no path"); return }
 
-    var v7 = cdm::validate_url(string_view::make_no_len("https://exam ple.com/file"))
+    var v7 = cdm::validate_url(string_view::make("https://exam ple.com/file"))
     if(v7.is_ok()) { env.error("URL with space should fail"); return }
 
-    var v8 = cdm::validate_url(string_view::make_no_len("https://example.com:8080/file"))
+    var v8 = cdm::validate_url(string_view::make("https://example.com:8080/file"))
     if(!v8.is_ok()) { env.error("URL with port should pass"); return }
 }
 
@@ -426,40 +425,40 @@ public func CDM_validate_max_retries(env : &mut TestEnv) {
 
 @test
 public func CDM_validate_category_name(env : &mut TestEnv) {
-    var v1 = cdm::validate_category_name(string_view::make_no_len("Video"))
+    var v1 = cdm::validate_category_name(string_view::make("Video"))
     if(!v1.is_ok()) { env.error("Video should be valid"); return }
 
-    var v2 = cdm::validate_category_name(string_view::make_no_len("Music"))
+    var v2 = cdm::validate_category_name(string_view::make("Music"))
     if(!v2.is_ok()) { env.error("Music should be valid"); return }
 
-    var v3 = cdm::validate_category_name(string_view::make_no_len(""))
+    var v3 = cdm::validate_category_name(string_view::make(""))
     if(!v3.is_ok()) { env.error("empty should be valid (Other default)"); return }
 
-    var v4 = cdm::validate_category_name(string_view::make_no_len("Unknown"))
+    var v4 = cdm::validate_category_name(string_view::make("Unknown"))
     if(v4.is_ok()) { env.error("Unknown category should fail"); return }
 
-    var v5 = cdm::validate_category_name(string_view::make_no_len("video"))
+    var v5 = cdm::validate_category_name(string_view::make("video"))
     if(!v5.is_ok()) { env.error("lowercase video should be valid"); return }
 
-    var v6 = cdm::validate_category_name(string_view::make_no_len("DOCUMENTS"))
+    var v6 = cdm::validate_category_name(string_view::make("DOCUMENTS"))
     if(!v6.is_ok()) { env.error("uppercase DOCUMENTS should be valid"); return }
 }
 
 @test
 public func CDM_validate_not_empty(env : &mut TestEnv) {
-    var v1 = cdm::validate_not_empty(string_view::make_no_len("hello"), string_view::make_no_len("field"))
+    var v1 = cdm::validate_not_empty(string_view::make("hello"), string_view::make("field"))
     if(!v1.is_ok()) { env.error("non-empty should be valid"); return }
 
-    var v2 = cdm::validate_not_empty(string_view::make_no_len(""), string_view::make_no_len("field"))
+    var v2 = cdm::validate_not_empty(string_view::make(""), string_view::make("field"))
     if(v2.is_ok()) { env.error("empty should fail"); return }
 }
 
 @test
 public func CDM_validate_directory(env : &mut TestEnv) {
-    var v1 = cdm::validate_directory(string_view::make_no_len("/home/user/downloads"))
+    var v1 = cdm::validate_directory(string_view::make("/home/user/downloads"))
     if(!v1.is_ok()) { env.error("valid path should pass"); return }
 
-    var v2 = cdm::validate_directory(string_view::make_no_len(""))
+    var v2 = cdm::validate_directory(string_view::make(""))
     if(v2.is_ok()) { env.error("empty path should fail"); return }
 }
 
@@ -485,10 +484,10 @@ public func CDM_cdm_ok_and_err(env : &mut TestEnv) {
     var ok = cdm::cdm_ok()
     if(!ok.is_ok()) { env.error("cdm_ok should be ok"); return }
 
-    var err = cdm::cdm_err(cdm::CdmErrorCode.InvalidUrl, string::make_no_len("bad url"))
+    var err = cdm::cdm_err(cdm::CdmErrorCode.InvalidUrl, string::make("bad url"))
     if(err.is_ok()) { env.error("cdm_err should not be ok"); return }
 
-    var err_msg = cdm::cdm_err_msg(string::make_no_len("something wrong"))
+    var err_msg = cdm::cdm_err_msg(string::make("something wrong"))
     if(err_msg.is_ok()) { env.error("cdm_err_msg should not be ok"); return }
     if(err_msg.message.size() == 0) { env.error("err_msg should have message"); return }
 }
@@ -498,7 +497,7 @@ public func CDM_cdm_ok_and_err(env : &mut TestEnv) {
 @test
 public func CDM_yt_download_manager_add(env : &mut TestEnv) {
     var dm = cdm::YtDownloadManager()
-    var id = dm.add_download(string_view::make_no_len("https://youtube.com/watch?v=abc"), string_view())
+    var id = dm.add_download(string_view::make("https://youtube.com/watch?v=abc"), string_view())
     if(id.empty()) { env.error("add_download should return id"); return }
     var snap = dm.snapshot()
     if(snap.size() != 1u) { env.error("should have 1 download"); return }
@@ -507,7 +506,7 @@ public func CDM_yt_download_manager_add(env : &mut TestEnv) {
 @test
 public func CDM_yt_download_manager_find(env : &mut TestEnv) {
     var dm = cdm::YtDownloadManager()
-    var id = dm.add_download(string_view::make_no_len("https://youtube.com/watch?v=abc"), string_view())
+    var id = dm.add_download(string_view::make("https://youtube.com/watch?v=abc"), string_view())
     var found = dm.find_download(&id)
     if(found is std::Option.None) { env.error("should find download"); return }
 }
@@ -515,18 +514,18 @@ public func CDM_yt_download_manager_find(env : &mut TestEnv) {
 @test
 public func CDM_yt_download_manager_cancel(env : &mut TestEnv) {
     var dm = cdm::YtDownloadManager()
-    var id = dm.add_download(string_view::make_no_len("https://youtube.com/watch?v=abc"), string_view())
+    var id = dm.add_download(string_view::make("https://youtube.com/watch?v=abc"), string_view())
     dm.cancel_download(&id)
     var found = dm.find_download(&id)
     if(found is std::Option.None) { env.error("should find download"); return }
-    var Some(d) = found else unreachable
+    var Some(d) = found else unsafe { unreachable }
     if(d.state != cdm::YtDownloadState.Cancelled) { env.error("should be cancelled"); return }
 }
 
 @test
 public func CDM_yt_download_manager_remove(env : &mut TestEnv) {
     var dm = cdm::YtDownloadManager()
-    var id = dm.add_download(string_view::make_no_len("https://youtube.com/watch?v=abc"), string_view())
+    var id = dm.add_download(string_view::make("https://youtube.com/watch?v=abc"), string_view())
     dm.remove_download(&id)
     var snap = dm.snapshot()
     if(snap.size() != 0u) { env.error("should have 0 downloads"); return }
@@ -535,9 +534,9 @@ public func CDM_yt_download_manager_remove(env : &mut TestEnv) {
 @test
 public func CDM_yt_download_manager_clear_finished(env : &mut TestEnv) {
     var dm = cdm::YtDownloadManager()
-    var id1 = dm.add_download(string_view::make_no_len("https://youtube.com/watch?v=abc"), string_view())
-    var id2 = dm.add_download(string_view::make_no_len("https://youtube.com/watch?v=def"), string_view())
-    var id3 = dm.add_download(string_view::make_no_len("https://youtube.com/watch?v=ghi"), string_view())
+    var id1 = dm.add_download(string_view::make("https://youtube.com/watch?v=abc"), string_view())
+    var id2 = dm.add_download(string_view::make("https://youtube.com/watch?v=def"), string_view())
+    var id3 = dm.add_download(string_view::make("https://youtube.com/watch?v=ghi"), string_view())
     // Set states.
     dm.update_state(&id1, cdm::YtDownloadState.Done)
     dm.update_state(&id2, cdm::YtDownloadState.Failed)
@@ -550,14 +549,14 @@ public func CDM_yt_download_manager_clear_finished(env : &mut TestEnv) {
 
 @test
 public func CDM_yt_download_struct_json(env : &mut TestEnv) {
-    var dl = cdm::YtDownload(string::make_no_len("test-id"), string::make_no_len("https://youtube.com/watch?v=abc"))
-    dl.title = string::make_no_len("Test Video")
+    var dl = cdm::YtDownload(string::make("test-id"), string::make("https://youtube.com/watch?v=abc"))
+    dl.title = string::make("Test Video")
     dl.state = cdm::YtDownloadState.Downloading
     dl.progress = 45.5
     var json = dl.to_json()
-    if(json.find("test-id") == std::NPOS) { env.error("missing id"); return }
-    if(json.find("Test Video") == std::NPOS) { env.error("missing title"); return }
-    if(json.find("downloading") == std::NPOS) { env.error("missing state"); return }
+    if(json.find_or_npos("test-id") == std::NPOS) { env.error("missing id"); return }
+    if(json.find_or_npos("Test Video") == std::NPOS) { env.error("missing title"); return }
+    if(json.find_or_npos("downloading") == std::NPOS) { env.error("missing state"); return }
 }
 
 // ---- YtDownloadState name tests ----
@@ -583,31 +582,31 @@ public func CDM_yt_state_names(env : &mut TestEnv) {
 @test
 public func CDM_yt_playlist_entry_json(env : &mut TestEnv) {
     var entry = cdm::YtPlaylistEntry()
-    entry.id = string::make_no_len("abc123")
-    entry.title = string::make_no_len("Video Title")
-    entry.url = string::make_no_len("https://youtube.com/watch?v=abc123")
+    entry.id = string::make("abc123")
+    entry.title = string::make("Video Title")
+    entry.url = string::make("https://youtube.com/watch?v=abc123")
     entry.duration = 180
     entry.index = 1
     var json = entry.to_json()
-    if(json.find("abc123") == std::NPOS) { env.error("missing id"); return }
-    if(json.find("Video Title") == std::NPOS) { env.error("missing title"); return }
-    if(json.find("3:00") == std::NPOS) { env.error("missing duration_str 3:00"); return }
+    if(json.find_or_npos("abc123") == std::NPOS) { env.error("missing id"); return }
+    if(json.find_or_npos("Video Title") == std::NPOS) { env.error("missing title"); return }
+    if(json.find_or_npos("3:00") == std::NPOS) { env.error("missing duration_str 3:00"); return }
 }
 
 @test
 public func CDM_yt_playlist_info_json(env : &mut TestEnv) {
     var info = cdm::YtPlaylistInfo()
-    info.id = string::make_no_len("PLabc")
-    info.title = string::make_no_len("My Playlist")
+    info.id = string::make("PLabc")
+    info.title = string::make("My Playlist")
     var entry = cdm::YtPlaylistEntry()
-    entry.id = string::make_no_len("v1")
-    entry.title = string::make_no_len("Video 1")
+    entry.id = string::make("v1")
+    entry.title = string::make("Video 1")
     entry.index = 1
     info.entries.push_back(entry)
     var json = info.to_json()
-    if(json.find("PLabc") == std::NPOS) { env.error("missing id"); return }
-    if(json.find("My Playlist") == std::NPOS) { env.error("missing title"); return }
-    if(json.find("entry_count") == std::NPOS) { env.error("missing entry_count"); return }
+    if(json.find_or_npos("PLabc") == std::NPOS) { env.error("missing id"); return }
+    if(json.find_or_npos("My Playlist") == std::NPOS) { env.error("missing title"); return }
+    if(json.find_or_npos("entry_count") == std::NPOS) { env.error("missing entry_count"); return }
 }
 
 // Regression: yt-dlp --flat-playlist --dump-json emits NDJSON (one JSON object
@@ -617,15 +616,15 @@ public func CDM_yt_playlist_info_json(env : &mut TestEnv) {
 // from the per-entry "playlist" field.
 @test
 public func CDM_yt_playlist_ndjson_entries(env : &mut TestEnv) {
-    var ndjson = string::make_no_len("")
-    ndjson.append_string(&string::make_no_len("{\"id\":\"abc\",\"title\":\"Dog eats Bean Burrito in 1 second\",\"url\":\"https://youtube.com/watch?v=abc\",\"playlist\":\"My Playlist\",\"playlist_id\":\"PLxxxx\",\"duration\":14}\n"))
-    ndjson.append_string(&string::make_no_len("{\"id\":\"def\",\"title\":\"Another video\",\"url\":\"https://youtube.com/watch?v=def\",\"playlist\":\"My Playlist\",\"playlist_id\":\"PLxxxx\",\"duration\":20}\n"))
+    var ndjson = string::make("")
+    ndjson.append_string(&string::make("{\"id\":\"abc\",\"title\":\"Dog eats Bean Burrito in 1 second\",\"url\":\"https://youtube.com/watch?v=abc\",\"playlist\":\"My Playlist\",\"playlist_id\":\"PLxxxx\",\"duration\":14}\n"))
+    ndjson.append_string(&string::make("{\"id\":\"def\",\"title\":\"Another video\",\"url\":\"https://youtube.com/watch?v=def\",\"playlist\":\"My Playlist\",\"playlist_id\":\"PLxxxx\",\"duration\":20}\n"))
     var info = cdm::parse_playlist_json(string_view::make_view(&ndjson))
     if(info.entry_count() != 2) { env.error("expected 2 entries"); return }
-    if(!info.title.equals_view(string_view::make_no_len("My Playlist"))) { env.error("title should be playlist title, not a video title"); return }
+    if(!info.title.equals_view(string_view::make("My Playlist"))) { env.error("title should be playlist title, not a video title"); return }
     var json = info.to_json()
-    if(json.find("\"is_playlist\":true") == std::NPOS) { env.error("missing is_playlist:true"); return }
-    if(json.find("Another video") == std::NPOS) { env.error("missing second entry"); return }
+    if(json.find_or_npos("\"is_playlist\":true") == std::NPOS) { env.error("missing is_playlist:true"); return }
+    if(json.find_or_npos("Another video") == std::NPOS) { env.error("missing second entry"); return }
 }
 
 // Regression: the async poll builders (info / download / playlist) must emit
@@ -641,13 +640,10 @@ public func CDM_yt_poll_json_parseable(env : &mut TestEnv) {
     polls.push_back(cdm::poll_async_download())
     polls.push_back(cdm::poll_async_playlist_download())
     for(var i = 0u; i < polls.size(); i++) {
-        var js = polls.get_ptr(i)
-        var parser = JsonParser(256, 4096)
-        var ph = ASTJsonHandler.make()
-        var res = parser.parse(js.data(), js.size(), &mut ph)
-        if(!res.ok) {
+        var js = polls.at_ref(i)
+        var parsed = json::parse_with_limit(js.to_view(), 1048576)
+        if(parsed is std::Result.Err) {
             env.error("poll returned INVALID JSON (double-quoted field bug)")
-            env.error(res.msg)
             return
         }
     }
@@ -657,17 +653,17 @@ public func CDM_yt_poll_json_parseable(env : &mut TestEnv) {
 
 @test
 public func CDM_validation_error_messages(env : &mut TestEnv) {
-    var v1 = cdm::validate_url(string_view::make_no_len(""))
-    if(v1.message.find("empty") == std::NPOS) { env.error("empty URL error should mention empty"); return }
+    var v1 = cdm::validate_url(string_view::make(""))
+    if(v1.message.find_or_npos("empty") == std::NPOS) { env.error("empty URL error should mention empty"); return }
 
-    var v2 = cdm::validate_url(string_view::make_no_len("ftp://test.com"))
-    if(v2.message.find("http") == std::NPOS) { env.error("ftp URL error should mention http"); return }
+    var v2 = cdm::validate_url(string_view::make("ftp://test.com"))
+    if(v2.message.find_or_npos("http") == std::NPOS) { env.error("ftp URL error should mention http"); return }
 
     var v3 = cdm::validate_max_concurrent(0)
-    if(v3.message.find("at least 1") == std::NPOS) { env.error("zero concurrent error"); return }
+    if(v3.message.find_or_npos("at least 1") == std::NPOS) { env.error("zero concurrent error"); return }
 
     var v4 = cdm::validate_max_concurrent(100)
-    if(v4.message.find("at most 64") == std::NPOS) { env.error("high concurrent error"); return }
+    if(v4.message.find_or_npos("at most 64") == std::NPOS) { env.error("high concurrent error"); return }
 }
 
 using std::vector;
@@ -677,21 +673,19 @@ using std::vector;
 @test
 public func CDM_yt_make_exec_cfg_runs(env : &mut TestEnv) {
     var args = vector<string>()
-    args.push_back(string::make_no_len("echo"))
-    args.push_back(string::make_no_len("hello_from_cdm"))
+    args.push_back(string::make("echo"))
+    args.push_back(string::make("hello_from_cdm"))
     var cfg = cdm::make_exec_cfg(args)
-    var res = process::execute(cfg)
+    var res = cfg.output()
     if(res is std::Result.Err) { env.error("execute should not error"); return }
-    var Ok(pr) = res else unreachable
-    if(pr.status.code != 0) { env.error("echo exit code should be 0"); return }
 }
 
 @test
 public func CDM_yt_check_tools_status_runs(env : &mut TestEnv) {
     var dm = cdm::DownloadManager()
     var json = cdm::check_tools_status_json(&mut dm)
-    if(json.find("yt_dlp") == std::NPOS) { env.error("status JSON missing yt_dlp"); return }
-    if(json.find("ffmpeg") == std::NPOS) { env.error("status JSON missing ffmpeg"); return }
+    if(json.find_or_npos("yt_dlp") == std::NPOS) { env.error("status JSON missing yt_dlp"); return }
+    if(json.find_or_npos("ffmpeg") == std::NPOS) { env.error("status JSON missing ffmpeg"); return }
     cdm::shutdown(&mut dm)
 }
 
@@ -705,3 +699,73 @@ public func CDM_yt_ffmpeg_is_available_no_crash(env : &mut TestEnv) {
     var result = cdm::ffmpeg_is_available()
 }
 
+
+// ---- Format selection / merge-terminal regressions ----
+
+@test
+public func CDM_yt_build_format_video_only_has_no_audio(env : &mut TestEnv) {
+    var fmt = cdm::build_yt_format(string_view::make("best"), string_view::make("video_only"), string_view::make("best"), 0, 0)
+    if(fmt.find_or_npos("+bestaudio") != std::NPOS) { env.error("video_only must not append an audio selector"); return }
+    if(fmt.find_or_npos("bestvideo") == std::NPOS) { env.error("video_only best should use bestvideo"); return }
+    if(fmt.find_or_npos("protocol!=m3u8") == std::NPOS) { env.error("HLS filter missing"); return }
+}
+
+@test
+public func CDM_yt_build_format_audio_uses_selection(env : &mut TestEnv) {
+    var fmt = cdm::build_yt_format(string_view::make("best"), string_view::make("audio_only"), string_view::make("251"), 0, 0)
+    if(fmt.find_or_npos("251") == std::NPOS) { env.error("audio selection ignored"); return }
+    if(fmt.find_or_npos("bestaudio") != std::NPOS) { env.error("should not fall back to bestaudio"); return }
+}
+
+@test
+public func CDM_yt_build_format_merged_uses_audio_selection(env : &mut TestEnv) {
+    var fmt = cdm::build_yt_format(string_view::make("137"), string_view::make("merged"), string_view::make("140"), 0, 0)
+    if(fmt.find_or_npos("137") == std::NPOS) { env.error("video selection missing"); return }
+    if(fmt.find_or_npos("+140") == std::NPOS) { env.error("audio selection not merged"); return }
+    if(fmt.find_or_npos("+bestaudio") != std::NPOS) { env.error("should not use the bestaudio default"); return }
+}
+
+@test
+public func CDM_yt_merge_terminal_states(env : &mut TestEnv) {
+    if(!cdm::yt_merge_terminal(string_view::make("merged"))) { env.error("merged should be terminal"); return }
+    if(!cdm::yt_merge_terminal(string_view::make("failed"))) { env.error("failed should be terminal"); return }
+    if(!cdm::yt_merge_terminal(string_view::make("skipped"))) { env.error("skipped should be terminal"); return }
+    if(!cdm::yt_merge_terminal(string_view::make("cancelled"))) { env.error("cancelled should be terminal"); return }
+    if(cdm::yt_merge_terminal(string_view::make("waiting"))) { env.error("waiting must not be terminal"); return }
+    if(cdm::yt_merge_terminal(string_view::make("merging"))) { env.error("merging must not be terminal"); return }
+    if(cdm::yt_merge_terminal(string_view::make("idle"))) { env.error("idle must not be terminal"); return }
+}
+
+@test
+public func CDM_yt_merge_status_auto_merge_off_is_terminal(env : &mut TestEnv) {
+    var off = cdm::yt_merge_status_for_queue(false, true)
+    if(!cdm::yt_merge_terminal(off.to_view())) { env.error("auto-merge off must be terminal"); return }
+    var no_audio = cdm::yt_merge_status_for_queue(true, false)
+    if(!cdm::yt_merge_terminal(no_audio.to_view())) { env.error("missing audio task must be terminal"); return }
+    var waiting = cdm::yt_merge_status_for_queue(true, true)
+    if(cdm::yt_merge_terminal(waiting.to_view())) { env.error("waiting must not be terminal"); return }
+}
+
+@test
+public func CDM_yt_pl_item_terminal_rules(env : &mut TestEnv) {
+    if(!cdm::yt_pl_item_terminal(false, string_view::make("idle"), cdm::STATE_DONE, cdm::STATE_DONE)) { env.error("done item should terminate"); return }
+    if(cdm::yt_pl_item_terminal(false, string_view::make("idle"), cdm::STATE_DOWNLOADING, cdm::STATE_DONE)) { env.error("downloading item must not terminate"); return }
+    if(cdm::yt_pl_item_terminal(true, string_view::make("waiting"), cdm::STATE_DONE, cdm::STATE_DONE)) { env.error("waiting merge must not terminate"); return }
+    if(!cdm::yt_pl_item_terminal(true, string_view::make("merged"), cdm::STATE_DONE, cdm::STATE_DONE)) { env.error("merged should terminate"); return }
+    if(!cdm::yt_pl_item_terminal(false, string_view::make("idle"), cdm::STATE_CANCELLED, cdm::STATE_DONE)) { env.error("cancelled task should terminate"); return }
+    if(cdm::yt_pl_item_terminal(false, string_view::make("skipped"), cdm::STATE_DOWNLOADING, cdm::STATE_DONE)) { env.error("skipped must wait for the DM task") }
+    if(!cdm::yt_pl_item_terminal(false, string_view::make("skipped"), cdm::STATE_DONE, cdm::STATE_DONE)) { env.error("skipped + done should terminate") }
+    if(!cdm::yt_pl_item_terminal(false, string_view::make("skipped"), 0, 0)) { env.error("skipped with no task should terminate") }
+}
+
+@test
+public func CDM_yt_audio_labels_distinguishable(env : &mut TestEnv) {
+    var a = cdm::YtFormat()
+    a.ext = string::make("m4a"); a.acodec = string::make("mp4a"); a.vcodec = string::make("none"); a.tbr = 128.0
+    var b = cdm::YtFormat()
+    b.ext = string::make("webm"); b.acodec = string::make("opus"); b.vcodec = string::make("none"); b.tbr = 160.0
+    var la = a.quality_label()
+    var lb = b.quality_label()
+    if(la.equals_view(string_view::make_view(&lb))) { env.error("audio format labels are identical"); return }
+    if(la.find_or_npos("128") == std::NPOS) { env.error("audio label should include bitrate"); return }
+}

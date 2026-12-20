@@ -7,9 +7,10 @@ using std::string_view;
 
 @test
 public func CDM_queue_add_and_find(env : &mut TestEnv) {
+    unsafe {
     var dm = cdm::DownloadManager()
     dm.max_concurrent = 10
-    var id = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
+    var id = cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
     if(id.empty()) { env.error("add_task returned empty id"); return }
     var idx = cdm::find_item_index(&dm, &id)
     if(idx == dm.items.size()) { env.error("item not found after add"); return }
@@ -18,12 +19,13 @@ public func CDM_queue_add_and_find(env : &mut TestEnv) {
     if(it.state != cdm::STATE_QUEUED && it.state != cdm::STATE_DOWNLOADING) {
         env.error("expected QUEUED or DOWNLOADING"); return
     }
+    }
 }
 
 @test
 public func CDM_queue_find_nonexistent(env : &mut TestEnv) {
     var dm = cdm::DownloadManager()
-    var fake = string::make_no_len("nonexistent-id")
+    var fake = string::make("nonexistent-id")
     var idx = cdm::find_item_index(&dm, &fake)
     if(idx != dm.items.size()) { env.error("nonexistent should return size"); return }
 }
@@ -32,18 +34,19 @@ public func CDM_queue_find_nonexistent(env : &mut TestEnv) {
 public func CDM_queue_add_multiple(env : &mut TestEnv) {
     var dm = cdm::DownloadManager()
     dm.max_concurrent = 10
-    var id1 = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
-    var id2 = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/b.bin"))
-    var id3 = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/c.bin"))
+    var id1 = cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
+    var id2 = cdm::add_task(&mut dm, string_view::make("https://example.com/b.bin"))
+    var id3 = cdm::add_task(&mut dm, string_view::make("https://example.com/c.bin"))
     if(dm.items.size() != 3u) { env.error("expected 3 items"); return }
     if(id1.equals(&id2) || id2.equals(&id3)) { env.error("duplicate ids"); return }
 }
 
 @test
 public func CDM_queue_pause_queued(env : &mut TestEnv) {
+    unsafe {
     var dm = cdm::DownloadManager()
     dm.max_concurrent = 10
-    var id = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
+    var id = cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
     // Item is queued (no worker attached since max_concurrent not exceeded
     // but start_pending spawns a worker — so we pause before it starts).
     // Actually start_pending will have spawned a worker. Let's just test
@@ -58,20 +61,22 @@ public func CDM_queue_pause_queued(env : &mut TestEnv) {
         env.error("pause should not transition to done/failed")
         return
     }
+    }
 }
 
 @test
 public func CDM_queue_retry(env : &mut TestEnv) {
+    unsafe {
     var dm = cdm::DownloadManager()
     // Prevent auto-start so items stay in QUEUED state.
     dm.max_concurrent = 0
-    var id = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
+    var id = cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
     var idx = cdm::find_item_index(&dm, &id)
     var it = dm.items.get_ptr(idx)
 
     // Simulate a failed download.
     it.state = cdm::STATE_FAILED
-    it.error = string::make_no_len("test error")
+    it.error = string::make("test error")
     it.downloaded_bytes = 500
 
     var ok = cdm::retry_task(&mut dm, &id)
@@ -81,25 +86,29 @@ public func CDM_queue_retry(env : &mut TestEnv) {
     if(it.state != cdm::STATE_QUEUED) { env.error("retry should set QUEUED"); return }
     if(!it.error.empty()) { env.error("retry should clear error"); return }
     if(it.retry_count != 1) { env.error("retry_count should be 1"); return }
+    }
 }
 
 @test
 public func CDM_queue_retry_done_fails(env : &mut TestEnv) {
+    unsafe {
     var dm = cdm::DownloadManager()
     dm.max_concurrent = 10
-    var id = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
+    var id = cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
     var idx = cdm::find_item_index(&dm, &id)
     var it = dm.items.get_ptr(idx)
     it.state = cdm::STATE_DONE
     var ok = cdm::retry_task(&mut dm, &id)
     if(ok) { env.error("retry should fail for DONE"); return }
+    }
 }
 
 @test
  public func CDM_queue_cancel(env : &mut TestEnv) {
+    unsafe {
      var dm = cdm::DownloadManager()
      dm.max_concurrent = 10
-     var id = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
+     var id = cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
      // Clear runtime (under the scheduler lock) to test the non-running cancel path.
      var rt = cdm::detach_runtime(&mut dm, &id)
      if(rt != null) {
@@ -111,13 +120,15 @@ public func CDM_queue_retry_done_fails(env : &mut TestEnv) {
      var idx = cdm::find_item_index(&dm, &id)
      var it = dm.items.get_ptr(idx)
      if(it.state != cdm::STATE_CANCELLED) { env.error("expected CANCELLED"); return }
- }
+     }
+}
 
 @test
  public func CDM_queue_remove(env : &mut TestEnv) {
+    unsafe {
      var dm = cdm::DownloadManager()
      dm.max_concurrent = 10
-     var id = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
+     var id = cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
      // Clear runtime (under the scheduler lock) to exercise the non-running path.
      var rt = cdm::detach_runtime(&mut dm, &id)
      if(rt != null) {
@@ -128,15 +139,17 @@ public func CDM_queue_retry_done_fails(env : &mut TestEnv) {
      cdm::remove_task(&mut dm, &id)
      var idx = cdm::find_item_index(&dm, &id)
      if(idx != dm.items.size()) { env.error("item should be removed"); return }
- }
+     }
+}
 
 @test
 public func CDM_queue_change_url(env : &mut TestEnv) {
+    unsafe {
     var dm = cdm::DownloadManager()
     dm.max_concurrent = 0
-    var id = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/old.bin"))
+    var id = cdm::add_task(&mut dm, string_view::make("https://example.com/old.bin"))
 
-    var ok = cdm::change_url(&mut dm, &id, string_view::make_no_len("https://example.com/new.bin"))
+    var ok = cdm::change_url(&mut dm, &id, string_view::make("https://example.com/new.bin"))
     if(!ok) { env.error("change_url should succeed"); return }
     var idx = cdm::find_item_index(&dm, &id)
     var it = dm.items.get_ptr(idx)
@@ -145,13 +158,15 @@ public func CDM_queue_change_url(env : &mut TestEnv) {
     // change_url preserves progress (the new URL is typically a refreshed
     // link for the same content). downloaded_bytes stays at 0 because the
     // item was just created with no progress yet.
+    }
 }
 
 @test
  public func CDM_queue_resume_failed(env : &mut TestEnv) {
+    unsafe {
      var dm = cdm::DownloadManager()
     dm.max_concurrent = 0
-    var id = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
+    var id = cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
     var idx = cdm::find_item_index(&dm, &id)
     var it = dm.items.get_ptr(idx)
 
@@ -167,15 +182,17 @@ public func CDM_queue_change_url(env : &mut TestEnv) {
     // Progress should be preserved for the worker to resume.
     if(it.downloaded_bytes != 500) { env.error("downloaded_bytes should be preserved"); return }
     if(it.total_bytes != 1000) { env.error("total_bytes should be preserved"); return }
+    }
 }
 
 @test
 public func CDM_queue_clear_finished(env : &mut TestEnv) {
+    unsafe {
     var dm = cdm::DownloadManager()
     dm.max_concurrent = 10
-    var id1 = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
-    var id2 = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/b.bin"))
-    var id3 = cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/c.bin"))
+    var id1 = cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
+    var id2 = cdm::add_task(&mut dm, string_view::make("https://example.com/b.bin"))
+    var id3 = cdm::add_task(&mut dm, string_view::make("https://example.com/c.bin"))
 
     // Clear runtimes (under the scheduler lock) and set states.
     for(var i = 0u; i < dm.items.size(); i++) {
@@ -194,18 +211,20 @@ public func CDM_queue_clear_finished(env : &mut TestEnv) {
     var removed = cdm::clear_finished(&mut dm)
     if(removed != 2) { env.error("expected 2 removed"); return }
     if(dm.items.size() != 1u) { env.error("expected 1 remaining"); return }
+    }
 }
 
 @test
 public func CDM_queue_priority_ordering(env : &mut TestEnv) {
+    unsafe {
     var dm = cdm::DownloadManager()
     dm.max_concurrent = 10
     // Add items with different priorities (lower = higher priority).
-    var id_low = cdm::add_task_ex(&mut dm, string_view::make_no_len("https://example.com/low.bin"),
+    var id_low = cdm::add_task_ex(&mut dm, string_view::make("https://example.com/low.bin"),
                                   string_view(), string_view(), 10, 0)
-    var id_high = cdm::add_task_ex(&mut dm, string_view::make_no_len("https://example.com/high.bin"),
+    var id_high = cdm::add_task_ex(&mut dm, string_view::make("https://example.com/high.bin"),
                                    string_view(), string_view(), 1, 0)
-    var id_default = cdm::add_task_ex(&mut dm, string_view::make_no_len("https://example.com/default.bin"),
+    var id_default = cdm::add_task_ex(&mut dm, string_view::make("https://example.com/default.bin"),
                                       string_view(), string_view(), 0, 0)
 
     // Find items and verify priorities.
@@ -221,51 +240,59 @@ public func CDM_queue_priority_ordering(env : &mut TestEnv) {
     if(prio_high != 1) { env.error("high prio"); return }
     if(prio_low != 10) { env.error("low prio"); return }
     if(prio_def != 0) { env.error("default prio"); return }
+    }
 }
 
 @test
 public func CDM_queue_snapshot(env : &mut TestEnv) {
+    unsafe {
     var dm = cdm::DownloadManager()
     dm.max_concurrent = 10
-    cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
-    cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/b.bin"))
+    cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
+    cdm::add_task(&mut dm, string_view::make("https://example.com/b.bin"))
     var snap = cdm::snapshot(&mut dm)
     if(snap.size() != 2u) { env.error("snapshot size"); return }
     // IDs should match.
     var it0 = dm.items.get_ptr(0)
     var snap0 = snap.get_ptr(0)
     if(!it0.id.equals(&snap0.id)) { env.error("snapshot id mismatch"); return }
+    }
 }
 
 @test
 public func CDM_queue_state_json(env : &mut TestEnv) {
     var dm = cdm::DownloadManager()
     dm.max_concurrent = 5
-    cdm::add_task(&mut dm, string_view::make_no_len("https://example.com/a.bin"))
-    var json = cdm::state_json(&mut dm, string_view::make_no_len("0.1.0"))
-    if(json.find("0.1.0") == std::NPOS) { env.error("missing version"); return }
-    if(json.find("items") == std::NPOS) { env.error("missing items"); return }
-    if(json.find("a.bin") == std::NPOS) { env.error("missing item filename"); return }
+    cdm::add_task(&mut dm, string_view::make("https://example.com/a.bin"))
+    var json = cdm::state_json(&mut dm, string_view::make("0.1.0"))
+    if(json.find_or_npos(string_view::make("0.1.0")) == std::NPOS) { env.error("missing version"); return }
+    if(json.find_or_npos(string_view::make("items")) == std::NPOS) { env.error("missing items"); return }
+    if(json.find_or_npos(string_view::make("a.bin")) == std::NPOS) { env.error("missing item filename"); return }
 }
 
 @test
 public func CDM_queue_restore_roundtrip(env : &mut TestEnv) {
+    unsafe {
     // Isolate the config directory (queue.txt lives there).
-    var cfg_dir = string::make_no_len("/tmp/cdm_q_test_")
-    cfg_dir.append_string(&uuid::v4().to_string())
-    var set_res = environment::set(string_view::make_no_len("CDM_CONFIG_DIR"), string_view::make_view(&cfg_dir))
+    var cfg_dir = string::make("/tmp/cdm_q_test_")
+    var uuid_res = uuid::v4()
+    if(uuid_res is std::Result.Err) { env.error("uuid generation failed"); return } else {}
+    var Ok(uid) = uuid_res else unsafe { unreachable }
+    var uid_str = uid.to_string()
+    cfg_dir.append_string(&uid_str)
+    var set_res = unsafe { environment::set(string_view::make("CDM_CONFIG_DIR"), string_view::make_view(&cfg_dir)) }
     if(set_res is std::Result.Err) { env.error("cannot set CDM_CONFIG_DIR"); return }
 
     // Build a queue with explicit ids/dirs/categories, no auto-start.
     var dm = cdm::DownloadManager()
     dm.max_concurrent = 0
-    var id1 = cdm::add_task_ex_id(&mut dm, string_view::make_no_len("id-one"),
-                                  string_view::make_no_len("https://example.com/a.zip"),
-                                  string_view::make_no_len("/tmp/dl1"), string_view(), 0,
+    var id1 = cdm::add_task_ex_id(&mut dm, string_view::make("id-one"),
+                                  string_view::make("https://example.com/a.zip"),
+                                  string_view::make("/tmp/dl1"), string_view(), 0,
                                   cdm::Category.Compressed as int)
-    var id2 = cdm::add_task_ex_id(&mut dm, string_view::make_no_len("id-two"),
-                                  string_view::make_no_len("https://example.com/movie.mp4"),
-                                  string_view::make_no_len("/tmp/dl2"), string_view(), 3,
+    var id2 = cdm::add_task_ex_id(&mut dm, string_view::make("id-two"),
+                                  string_view::make("https://example.com/movie.mp4"),
+                                  string_view::make("/tmp/dl2"), string_view(), 3,
                                   cdm::Category.Video as int)
     if(dm.items.size() != 2u) { env.error("expected 2 items"); return }
     if(!cdm::save_queue(&mut dm)) { env.error("save_queue failed"); return }
@@ -295,5 +322,7 @@ public func CDM_queue_restore_roundtrip(env : &mut TestEnv) {
     }
     if(!found_one || !found_two) { env.error("not both ids restored"); return }
 
-    fs::remove_dir_all_recursive(cfg_dir.data())
+    var cfg_path = path::PathBuf.from_view(cfg_dir.to_view())
+    var _rm = fs::remove_dir_all(&cfg_path.as_path())
+    }
 }

@@ -14,17 +14,16 @@ import fs
 import json
 import environment
 import path
-import page
-import html_cbi
-import css_cbi
-import js_cbi
-import universal_cbi
-import components
-import webview
 import datetime
 import uuid
 import process
+import ui
+import ui_kit
+import ui_host
+import ui_native
+import ui_fonts
 import test
 import test_env
+import ui_test if test
 
 source "tests" if test

@@ -1,2193 +1,1917 @@
-// ChemicalDM — the webview UI, a single universal component.
-// SSR renders the empty shell; after hydration it polls the native engine over
-// the webview bridge every second and re-renders the live queue. 
-// Bridges (window.webview_bridge.call(method, argsJson) -> JSON):
-//   state, add, pause, resume, cancel, remove, remove_file, retry, restart,
-//   edit, settings_get, settings_set, open_file, show_in_folder,
-//   yt_status, yt_install, yt_info, yt_download, yt_download_playlist
+// ChemicalDM — native UI application model.
+//
+// This replaces the old WebKitGTK webview front end. The UI is a Chemical
+// `Application` (ui + ui_kit components) driven by `ui_host`. All download
+// state is read from the DownloadManager through its locked public API
+// (`snapshot_into`) and all mutations go through the same public queue API.
+//
+// Interaction model: components emit `CommandId`s, `update` dispatches them.
+// The queue is polled on `EventKind.Frame` (~1s) and after every user action.
 
-#universal CdmApp(props) {
-    state items = []
-    state newUrl = ""
-    state alert = ""
-    state loading = true
-    state settings = null
-    state showSettings = false
-    state filter = "All"          // All | Active | Done | Failed | Paused
-    state catFilter = "All"       // All | Other | Documents | Programs | Video | Music | Compressed
-    state searchQuery = ""
-    state sortBy = "newest"       // newest | oldest | name | size
-    state addOpen = false
-    state addUrl = ""
-    state addDir = ""
-    state addName = ""
-    state addCategory = "Other"
-    state addPriority = "0"
-    state addSpeedLimit = "0"
-    // Change URL dialog state
-    state changeUrlOpen = false
-    state changeUrlItem = null
-    state changeUrlValue = ""
-    // Context menu state
-    state ctxOpen = false
-    state ctxX = 0
-    state ctxY = 0
-    state ctxItem = null
-    // YouTube download state
-    state ytOpen = false
-    state ytUrl = ""
-    state ytInfo = null           // fetched video/playlist info
-    state ytLoading = false
-    state ytError = ""
-    state ytSelectedFormat = ""
-    state ytSelectedAudio = "best"
-    state ytFormatMode = "merged"
-    state ytAudioExpanded = false
-    state ytAutoMerge = true
-    state ytDeleteSeparate = true
-    state ytDownloading = false
-    state ytMinQuality = 0
-    state ytMaxQuality = 0
-    state ytPlaylistEntries = []
-    state ytPlaylistSelected = []  // indices of selected entries
-    // Async download progress state
-    state ytDlProgress = 0
-    state ytDlSpeed = ""
-    state ytDlEta = ""
-    state ytDlStatus = ""
-    state ytDlTitle = ""
-    state ytDlError = ""
-    state ytDlDone = false
-    state ytDlVideoId = ""
-    state ytDlAudioId = ""
-    state ytDlMergeStatus = ""
-    state ytDlMergeError = ""
-    state ytDlNeedsMerge = false
-    state ytDlContainerId = ""
-    state ytPlProgress = 0
-    state ytPlSpeed = ""
-    state ytPlEta = ""
-    state ytPlStatus = ""
-    state ytPlItemsDone = 0
-    state ytPlItemsTotal = 0
-    state ytPlCurrentTitle = ""
-    state ytPlError = ""
-    state ytPlDone = false
-    state ytPlVideos = []        // per-item status from the backend poll
-    state ytPlContainerId = ""   // id of the PLAYLIST container card currently being polled
-    state ytPlExpanded = {}      // index -> bool (expanded detail view)
-    state ytPlMaxRetries = 3     // retries per video on link/merge failure
-    state ytInfoPollId = null
-    state ytDlPollId = null
-    state ytPlPollId = null
-    // Tool setup state
-    state ytToolsOpen = false
-    state ytTools = null           // {yt_dlp: {...}, ffmpeg: {...}}
-    state ytToolsRaw = ""          // raw yt_status JSON for diagnostics (copy/paste)
-    state ytInstallingTool = ""
-    state ytInstallProgress = 0
-    // Toast state
-    state toastMsg = ""
-    state toastType = "info"      // info | success | error
-    state toastVisible = false
-    // Button debounce state
-    state busy = false
+public namespace cdm {
 
-    // Sidebar navigation drives the same filter state as the old chips.
-    var navPick = (f) => { filter = f; catFilter = "All" }
+using std::string;
+using std::string_view;
+using std::vector;
+using std::ordered_map;
+using std::Option;
+using std::Result;
+using std::Unit;
 
-    var isUrl = (s) => {
-        var t = s.trim().toLowerCase()
-        return t.startsWith("http://") || t.startsWith("https://")
-    }
+// ---- UI commands ---------------------------------------------------------
+const CMD_ADD_OPEN : u32 = 10u32
+const CMD_ADD_SUBMIT : u32 = 11u32
+const CMD_ADD_CANCEL : u32 = 12u32
+const CMD_SETTINGS_OPEN : u32 = 20u32
+const CMD_SETTINGS_SAVE : u32 = 21u32
+const CMD_SETTINGS_CANCEL : u32 = 22u32
+const CMD_THEME_TOGGLE : u32 = 30u32
+const CMD_SEARCH_CLEAR : u32 = 41u32
+const CMD_SORT_BASE : u32 = 50u32        // 50,51,52 = Recent / State / Progress
+const CMD_FILTER_BASE : u32 = 60u32      // 60..64 = All/Active/Done/Failed/Paused
+const CMD_CAT_BASE : u32 = 70u32         // 70 = All, 71..76 = Other..Compressed
+const CMD_TOAST_CLOSE : u32 = 80u32
+const CMD_MENU_CLOSE : u32 = 81u32
+const CMD_YT_INFO : u32 = 90u32
+const CMD_TOOLS_INFO : u32 = 91u32
+const CMD_DUPLICATE_BASE : u32 = 95u32   // 95..97 = Rename/Overwrite/Skip
+const CMD_AUTO_RESUME : u32 = 98u32
+const CMD_CLEAR_FINISHED : u32 = 99u32
+const CMD_CONFIRM_OK : u32 = 100u32
+const CMD_CONFIRM_CANCEL : u32 = 101u32
+const CMD_EDIT_SUBMIT : u32 = 130u32
+const CMD_EDIT_CANCEL : u32 = 131u32
+const CMD_CHANGE_SUBMIT : u32 = 140u32
+const CMD_CHANGE_CANCEL : u32 = 141u32
+const CMD_SET_VERIFY_SSL : u32 = 150u32
+const CMD_SET_YT_AUDIO_ONLY : u32 = 151u32
+const CMD_SET_THEME_BASE : u32 = 152u32  // 152..153 = Light/Dark
+// Boolean settings switches. Each toggles one model flag; submit_settings
+// copies the flag into CdmSettings.
+const CMD_SET_ENABLE_RESUME : u32 = 170u32
+const CMD_SET_ALLOW_SEGMENTS : u32 = 171u32
+const CMD_SET_USE_CATEGORIES : u32 = 172u32
+const CMD_SET_FORCE_IPV4 : u32 = 173u32
+const CMD_SET_FORCE_IPV6 : u32 = 174u32
+const CMD_SET_NOTIFICATIONS : u32 = 175u32
+const CMD_SET_CLIPBOARD : u32 = 176u32
+const CMD_SET_SCHEDULER : u32 = 177u32
+const CMD_SET_YT_WRITE_SUBS : u32 = 178u32
+const CMD_SET_YT_WRITE_AUTO_SUBS : u32 = 179u32
+const CMD_SET_YT_EMBED_SUBS : u32 = 180u32
+const CMD_SET_YT_EMBED_METADATA : u32 = 181u32
+const CMD_SET_YT_EMBED_THUMBNAIL : u32 = 182u32
+const CMD_SET_YT_WRITE_DESCRIPTION : u32 = 183u32
+const CMD_SET_YT_WRITE_INFO_JSON : u32 = 184u32
+const CMD_SET_YT_WRITE_COMMENTS : u32 = 185u32
+const CMD_SET_YT_RESTRICT_FILENAMES : u32 = 186u32
+const CMD_SET_YT_NO_OVERWRITES : u32 = 187u32
+const CMD_SET_YT_GEO_BYPASS : u32 = 188u32
+const CMD_SET_YT_NETRC : u32 = 189u32
+const CMD_SET_YT_REMOVE_SPONSORBLOCK : u32 = 190u32
+const CMD_SET_YT_LEGACY_CONNECT : u32 = 191u32
+const CMD_SET_YT_NO_CHECK_CERTS : u32 = 192u32
+const CMD_SET_AUTO_RENAME : u32 = 193u32
+const CMD_ADD_CAT_BASE : u32 = 200u32    // 200..205 = add-dialog category chips
+const CMD_EDIT_CAT_BASE : u32 = 210u32   // 210..215 = edit-dialog category chips
+// Settings file/folder pickers (Linux only; the buttons are hidden elsewhere).
+const CMD_BROWSE_DIR : u32 = 250u32
+const CMD_BROWSE_TEMP : u32 = 251u32
+const CMD_BROWSE_MOVE : u32 = 252u32
+const CMD_SETTINGS_EXPORT : u32 = 253u32
+const CMD_SETTINGS_IMPORT : u32 = 254u32
 
-    var pasteFromClipboard = () => {
-        if(!navigator.clipboard) {
-            alert = "Clipboard not available"
-            return
+// YouTube dialog (ranges are spaced so per-row commands never collide).
+const CMD_YT_FETCH : u32 = 300u32
+const CMD_YT_CANCEL_INFO : u32 = 301u32
+const CMD_YT_CLOSE : u32 = 302u32
+const CMD_YT_MODE_BASE : u32 = 303u32    // 303..305 = merged / video only / audio only
+const CMD_YT_AUTO_MERGE : u32 = 306u32
+const CMD_YT_DELETE_SEPARATE : u32 = 307u32
+const CMD_YT_START : u32 = 308u32
+const CMD_YT_DOWNLOAD_CANCEL : u32 = 309u32
+const CMD_YT_SELECT_ALL : u32 = 310u32
+const CMD_YT_DESELECT_ALL : u32 = 311u32
+public const CMD_YT_VIDEO_BASE : u32 = 400u32   // best + per-format rows
+public const CMD_YT_VIDEO_CAP : u32 = 1000u32   // 400..1399
+public const CMD_YT_AUDIO_BASE : u32 = 1400u32  // best + per-format rows
+public const CMD_YT_AUDIO_CAP : u32 = 1000u32   // 1400..2399
+public const CMD_YT_MINQ_BASE : u32 = 2400u32   // 2400..2406 = min quality chips
+const CMD_YT_MAXQ_BASE : u32 = 2407u32   // 2407..2413 = max quality chips
+const CMD_YT_RETRIES_BASE : u32 = 2414u32 // 2414..2418 = retry chips
+public const CMD_YT_ENTRY_BASE : u32 = 3000u32  // playlist entry toggles
+public const CMD_YT_ENTRY_CAP : u32 = 10000u32  // 3000..12999
+public const CMD_PL_RETRY_BASE : u32 = 13000u32 // retry one playlist item
+public const CMD_PL_ITEM_CAP : u32 = 10000u32   // 13000..22999
+public const CMD_PL_OPEN_BASE : u32 = 23000u32  // open one playlist item
+                                        // 23000..32999
+public const CMD_TOOLS_CLOSE : u32 = 40000u32
+const CMD_TOOLS_INSTALL_YTDLP : u32 = 40001u32
+const CMD_TOOLS_INSTALL_FFMPEG : u32 = 40002u32
+const CMD_PL_TOGGLE : u32 = 40010u32
+
+// Disjoint-range predicates. Dispatch and the views both use these so a
+// command can never fall into a neighbouring family at a boundary (the old
+// BASE+500 style checks overlapped: entry 500 == tools close, format 50 ==
+// audio base, retry 500 == open base).
+public func yt_video_cmd(id : u32) : bool { return id >= CMD_YT_VIDEO_BASE && id < CMD_YT_VIDEO_BASE + CMD_YT_VIDEO_CAP }
+public func yt_audio_cmd(id : u32) : bool { return id >= CMD_YT_AUDIO_BASE && id < CMD_YT_AUDIO_BASE + CMD_YT_AUDIO_CAP }
+public func yt_entry_cmd(id : u32) : bool { return id >= CMD_YT_ENTRY_BASE && id < CMD_YT_ENTRY_BASE + CMD_YT_ENTRY_CAP }
+public func pl_retry_cmd(id : u32) : bool { return id >= CMD_PL_RETRY_BASE && id < CMD_PL_RETRY_BASE + CMD_PL_ITEM_CAP }
+public func pl_open_cmd(id : u32) : bool { return id >= CMD_PL_OPEN_BASE && id < CMD_PL_OPEN_BASE + CMD_PL_ITEM_CAP }
+
+// Per-item actions are encoded as CMD_ITEM_BASE + slot * ACTION_STRIDE + action.
+// A slot is a small integer permanently assigned to one item id for the life of
+// the UI (see `assign_slots`), so a command can never be misrouted to another
+// item: slots are never reused, and a click for a removed item resolves to an
+// id that no longer exists and is ignored. Using the full slot (not a hash)
+// makes both row keys and command ids collision-free.
+const CMD_ITEM_BASE : u32 = 1000000u32
+const ACTION_STRIDE : u32 = 16u32
+const NO_SLOT : u32 = 0xFFFFFFFFu32
+
+// Key-id namespaces. ui_kit components derive child keys from their parent's
+// key id alone (e.g. button's label is key_of("btn_label", key.id())), so two
+// components of the same kind with the same id collide no matter what their
+// labels are. The header/static chrome and the per-item action buttons
+// therefore live in disjoint, widely separated id ranges. Both are far above
+// the ids used for view chrome (100..127) and their <<8 / <<16 derived ids.
+const KEY_NS_STATIC : u64 = 0x0001000000000000u64   // 2^48
+const KEY_NS_SIDEBAR : u64 = 0x0000100000000000u64  // 2^44
+const KEY_NS_ACTION : u64 = 0x0000010000000000u64   // 2^40
+const KEY_NS_SEGMENT : u64 = 0x0000001000000000u64  // 2^36
+// The row menu button is not one of the stride-encoded actions: its id must
+// stay disjoint from KEY_NS_ACTION + slot*ACTION_STRIDE + action, or its
+// generic `btn_label` child shares a key with an action button's label child.
+const KEY_NS_MENU_BTN : u64 = 0x0000000100000000u64 // 2^32
+const KEY_NS_YT : u64 = 0x0000000010000000u64        // 2^28: YouTube/Tools dialog chrome
+// Playlist entry rows need room for up to CMD_YT_ENTRY_CAP ids and must not
+// overlap the fixed dialog chrome keys (retries, options) under 2^28.
+const KEY_NS_YT_ENTRY : u64 = 0x0000000020000000u64  // 2^29
+// Playlist cards in the queue: one 1M-wide block per permanent slot so the
+// per-video rows (20 ids each) cannot run into the next slot's card.
+const KEY_NS_YT_CARD : u64 = 0x0000000040000000u64   // 2^30
+const ACT_PAUSE : u32 = 0u32
+const ACT_RESUME : u32 = 1u32
+const ACT_CANCEL : u32 = 2u32
+const ACT_RETRY : u32 = 3u32
+const ACT_REMOVE : u32 = 4u32
+const ACT_OPEN : u32 = 5u32
+const ACT_FOLDER : u32 = 6u32
+const ACT_RESTART : u32 = 7u32
+const ACT_EDIT : u32 = 8u32
+const ACT_CHANGE_URL : u32 = 9u32
+const ACT_MENU : u32 = 10u32
+const ACT_REMOVE_FILE : u32 = 11u32
+
+// What a pending confirmation will execute when accepted.
+const CONFIRM_NONE : u8 = 0u8
+const CONFIRM_REMOVE : u8 = 1u8
+const CONFIRM_RESTART : u8 = 2u8
+const CONFIRM_REMOVE_FILE : u8 = 3u8
+const CONFIRM_CLEAR_FINISHED : u8 = 4u8
+
+// What an in-flight native file/folder picker will do with its result.
+const FD_NONE : u8 = 0u8
+const FD_DOWNLOAD_DIR : u8 = 1u8
+const FD_TEMP_DIR : u8 = 2u8
+const FD_MOVE_COMPLETED : u8 = 3u8
+const FD_EXPORT_SETTINGS : u8 = 4u8
+const FD_IMPORT_SETTINGS : u8 = 5u8
+
+// Toast lifetime (ms) shared by the model (expiry in update) and the view
+// (which stops rendering an expired toast even before the next event).
+const TOAST_MS : u32 = 4500u32
+
+// Throttle for the YouTube/tools poll while an operation is in flight. Frames
+// are requested continuously while busy, but the (process-spawning / locking)
+// poll work runs at most this often.
+const YT_POLL_MS : u32 = 250u32
+
+// Kit dimensions with no public token of their own. Named once here instead of
+// repeating literals in the view tree.
+const UI_HEADER_HEIGHT : float = 64.0f
+const UI_DIALOG_WIDTH_ADD : float = 540.0f
+const UI_DIALOG_WIDTH_SETTINGS : float = 560.0f
+const UI_ROW_SPINNER : float = 14.0f
+const UI_PROGRESS_HEIGHT : float = 8.0f
+
+func item_command(slot : u32, action : u32) : u32 {
+    return CMD_ITEM_BASE + slot * ACTION_STRIDE + (action % ACTION_STRIDE)
+}
+
+func slot_test_id(prefix : string_view, slot : u32) : string {
+    var s = string()
+    s.append_view(&prefix)
+    s.append_uinteger(slot as ubigint)
+    return s
+}
+
+// ---- Text field keys -----------------------------------------------------
+func k_add_url() : Key { return key_of("cdm_add_url", 1u64) }
+func k_add_dir() : Key { return key_of("cdm_add_dir", 2u64) }
+func k_add_name() : Key { return key_of("cdm_add_name", 3u64) }
+func k_add_priority() : Key { return key_of("cdm_add_priority", 4u64) }
+func k_add_segments() : Key { return key_of("cdm_add_segments", 5u64) }
+func k_add_speed() : Key { return key_of("cdm_add_speed", 6u64) }
+func k_set_dir() : Key { return key_of("cdm_set_dir", 11u64) }
+func k_set_concurrent() : Key { return key_of("cdm_set_concurrent", 12u64) }
+func k_set_segments() : Key { return key_of("cdm_set_segments", 13u64) }
+func k_set_speed() : Key { return key_of("cdm_set_speed", 14u64) }
+func k_set_retries() : Key { return key_of("cdm_set_retries", 15u64) }
+func k_set_retry_delay() : Key { return key_of("cdm_set_retry_delay", 16u64) }
+func k_search() : Key { return key_of("cdm_search", 20u64) }
+func k_edit_dir() : Key { return key_of("cdm_edit_dir", 30u64) }
+func k_edit_name() : Key { return key_of("cdm_edit_name", 31u64) }
+func k_edit_priority() : Key { return key_of("cdm_edit_priority", 32u64) }
+func k_edit_segments() : Key { return key_of("cdm_edit_segments", 33u64) }
+func k_edit_speed() : Key { return key_of("cdm_edit_speed", 34u64) }
+func k_change_url() : Key { return key_of("cdm_change_url", 40u64) }
+func k_set_cat_docs() : Key { return key_of("cdm_set_cat_docs", 50u64) }
+func k_set_cat_programs() : Key { return key_of("cdm_set_cat_programs", 51u64) }
+func k_set_cat_video() : Key { return key_of("cdm_set_cat_video", 52u64) }
+func k_set_cat_music() : Key { return key_of("cdm_set_cat_music", 53u64) }
+func k_set_cat_compressed() : Key { return key_of("cdm_set_cat_compressed", 54u64) }
+func k_set_user_agent() : Key { return key_of("cdm_set_user_agent", 55u64) }
+func k_set_cookie_file() : Key { return key_of("cdm_set_cookie_file", 56u64) }
+func k_set_connect_timeout() : Key { return key_of("cdm_set_connect_timeout", 57u64) }
+func k_set_proxy_host() : Key { return key_of("cdm_set_proxy_host", 58u64) }
+func k_set_proxy_port() : Key { return key_of("cdm_set_proxy_port", 59u64) }
+func k_set_max_size() : Key { return key_of("cdm_set_max_size", 60u64) }
+func k_set_min_disk() : Key { return key_of("cdm_set_min_disk", 61u64) }
+func k_set_post_cmd() : Key { return key_of("cdm_set_post_cmd", 62u64) }
+func k_set_yt_quality() : Key { return key_of("cdm_set_yt_quality", 63u64) }
+func k_set_yt_format() : Key { return key_of("cdm_set_yt_format", 64u64) }
+func k_set_yt_max() : Key { return key_of("cdm_set_yt_max", 65u64) }
+func k_set_yt_proxy() : Key { return key_of("cdm_set_yt_proxy", 66u64) }
+// Settings fields added for parity with the old UI. Key identity is the
+// numeric id alone, so these live in the 400+ block, clear of the text-field
+// ids (1..70) and the view-chrome ids (100..170).
+func k_set_min_segment() : Key { return key_of("cdm_set_min_segment", 400u64) }
+func k_set_temp_folder() : Key { return key_of("cdm_set_temp_folder", 401u64) }
+func k_set_referer() : Key { return key_of("cdm_set_referer", 402u64) }
+func k_set_auth() : Key { return key_of("cdm_set_auth", 403u64) }
+func k_set_filename_template() : Key { return key_of("cdm_set_filename_template", 404u64) }
+func k_set_checksum() : Key { return key_of("cdm_set_checksum", 405u64) }
+func k_set_language() : Key { return key_of("cdm_set_language", 406u64) }
+func k_set_max_history() : Key { return key_of("cdm_set_max_history", 407u64) }
+func k_set_sched_start() : Key { return key_of("cdm_set_sched_start", 408u64) }
+func k_set_sched_end() : Key { return key_of("cdm_set_sched_end", 409u64) }
+func k_set_per_limit() : Key { return key_of("cdm_set_per_limit", 410u64) }
+func k_set_yt_output() : Key { return key_of("cdm_set_yt_output", 411u64) }
+func k_set_yt_audio_format() : Key { return key_of("cdm_set_yt_audio_format", 412u64) }
+func k_set_yt_audio_quality() : Key { return key_of("cdm_set_yt_audio_quality", 413u64) }
+func k_set_yt_recode() : Key { return key_of("cdm_set_yt_recode", 414u64) }
+func k_set_yt_merge() : Key { return key_of("cdm_set_yt_merge", 415u64) }
+func k_set_yt_sub_langs() : Key { return key_of("cdm_set_yt_sub_langs", 416u64) }
+func k_set_yt_convert_subs() : Key { return key_of("cdm_set_yt_convert_subs", 417u64) }
+func k_set_yt_pl_start() : Key { return key_of("cdm_set_yt_pl_start", 418u64) }
+func k_set_yt_pl_end() : Key { return key_of("cdm_set_yt_pl_end", 419u64) }
+func k_set_yt_pl_items() : Key { return key_of("cdm_set_yt_pl_items", 420u64) }
+func k_set_yt_geo_country() : Key { return key_of("cdm_set_yt_geo_country", 421u64) }
+func k_set_yt_extractor_retries() : Key { return key_of("cdm_set_yt_extractor_retries", 422u64) }
+func k_set_yt_socket_timeout() : Key { return key_of("cdm_set_yt_socket_timeout", 423u64) }
+func k_set_yt_username() : Key { return key_of("cdm_set_yt_username", 424u64) }
+func k_set_yt_password() : Key { return key_of("cdm_set_yt_password", 425u64) }
+func k_set_yt_exec() : Key { return key_of("cdm_set_yt_exec", 426u64) }
+func k_set_yt_ffmpeg() : Key { return key_of("cdm_set_yt_ffmpeg", 427u64) }
+func k_set_yt_sb_mark() : Key { return key_of("cdm_set_yt_sb_mark", 428u64) }
+func k_set_yt_source_addr() : Key { return key_of("cdm_set_yt_source_addr", 429u64) }
+func k_set_yt_trim() : Key { return key_of("cdm_set_yt_trim", 430u64) }
+func k_set_ff_vcodec() : Key { return key_of("cdm_set_ff_vcodec", 431u64) }
+func k_set_ff_acodec() : Key { return key_of("cdm_set_ff_acodec", 432u64) }
+func k_set_ff_abitrate() : Key { return key_of("cdm_set_ff_abitrate", 433u64) }
+func k_set_move_completed() : Key { return key_of("cdm_set_move_completed", 434u64) }
+func k_yt_url() : Key { return key_of("cdm_yt_url", 70u64) }
+
+// ---- Small helpers -------------------------------------------------------
+func cdm_ascii_lower(c : char) : char {
+    if(c >= 'A' && c <= 'Z') { return (c + 32) as char }
+    return c
+}
+
+func cdm_contains_ci(hay : string_view, needle : string_view) : bool {
+    if(needle.size() == 0u) { return true }
+    if(needle.size() > hay.size()) { return false }
+    var i : size_t = 0u
+    while(i + needle.size() <= hay.size()) {
+        var matched = true
+        var j : size_t = 0u
+        while(j < needle.size()) {
+            if(cdm_ascii_lower(hay.at(i + j)) != cdm_ascii_lower(needle.at(j))) { matched = false; break }
+            j = j + 1u
         }
-        navigator.clipboard.readText().then((text) => {
-            if(text && isUrl(text)) {
-                addUrl = text.trim()
-                addDir = ""
-                addName = ""
-                addCategory = "Other"
-                addPriority = "0"
-                addSpeedLimit = "0"
-                addOpen = true
-            } else if(text) {
-                alert = "Clipboard does not contain a URL"
-            } else {
-                alert = "Clipboard is empty"
-            }
-        }).catch(() => { alert = "Could not read clipboard" })
+        if(matched) { return true }
+        i = i + 1u
     }
+    return false
+}
 
-    // Async bridge helper: calls webview_bridge.call and handles the Promise.
-    // When debounce=true, sets busy=true during the call to prevent rapid re-submits.
-    var asyncBridge = (method, body, onResult, debounce) => {
-        if(debounce) { busy = true }
-        window.webview_bridge.call(method, body || "{}").then(function(v) {
-            if(debounce) { busy = false }
-            onResult(v)
-        }).catch(function(e) {
-            if(debounce) { busy = false }
-            console.error("[CDM-JS] bridge error for " + method + ": " + e)
-            showToast("Bridge error: " + method, "error")
-        })
+func cdm_parse_int(s : string_view, def : int) : int {
+    if(s.size() == 0u) { return def }
+    var r = s.to_int()
+    switch(r) {
+        Ok(v) => { return v }
+        Err(e) => { }
     }
+    return def
+}
 
-    // Route JS diagnostics to the terminal (native stderr) via the debug_log bridge.
-    var jsLog = (msg) => {
-        try { window.webview_bridge.call("debug_log", JSON.stringify({ msg: String(msg) })) } catch(e) {}
+// Strict optional-integer parse for dialog fields: empty means the default,
+// but non-numeric text is rejected instead of silently becoming the default.
+func cdm_parse_int_strict(s : string_view, def : int, out : &mut int) : bool {
+    if(s.size() == 0u) { *out = def; return true }
+    var r = s.to_int()
+    switch(r) {
+        Ok(v) => { *out = v; return true }
+        Err(e) => { return false }
     }
+    return false
+}
 
-    var refresh = () => {
-        asyncBridge("state", "{}", function(d) {
-            if(d && d.items) { items = d.items }
-            loading = false
-        })
-    }
+func cdm_state_active(state : int) : bool {
+    return state == STATE_QUEUED || state == STATE_DOWNLOADING
+}
 
-    var refreshSettings = () => {
-        asyncBridge("settings_get", "{}", function(d) {
-            if(d) { settings = d }
-        })
-    }
-
-    useEffect(() => {
-        refresh()
-        refreshSettings()
-        refreshTools()
-        var t = setInterval(refresh, 1000)
-        var alertTimer = null
-        var watchAlert = () => {
-            if(alert !== "") {
-                if(alertTimer) { clearTimeout(alertTimer) }
-                alertTimer = setTimeout(() => { alert = ""; alertTimer = null }, 5000)
-            }
+// "HH:MM" 24-hour clock check for the scheduler window. Only shape and range
+// are validated; an empty string means "no time set".
+func cdm_valid_hhmm(s : string_view) : bool {
+    if(s.size() != 5u) { return false }
+    if(s.at(2u) != ':') { return false }
+    var i : size_t = 0u
+    while(i < 5u) {
+        if(i != 2u) {
+            var c = s.at(i)
+            if(c < '0' || c > '9') { return false }
         }
-        var closeCtx = (e) => {
-            if(!ctxOpen) return
-            var menuEl = e.target.closest && e.target.closest('.cdm-ctx-menu')
-            if(menuEl) return
-            ctxOpen = false
-        }
-        var onKeydown = (e) => {
-            if(e.key === "Escape") {
-                if(ctxOpen) { ctxOpen = false }
-                else if(showSettings) { showSettings = false }
-                else if(addOpen) { addOpen = false }
-                else if(changeUrlOpen) { changeUrlOpen = false }
-                else if(ytOpen && !ytLoading && !ytDownloading) { ytOpen = false }
-                else if(ytToolsOpen) { ytToolsOpen = false }
-            }
-            // Focus trap: keep Tab inside the topmost dialog
-            if(e.key === "Tab") {
-                var overlay = document.querySelector('.cdm-dialog-overlay:last-of-type')
-                if(!overlay) return
-                var dialog = overlay.querySelector('.cdm-dialog')
-                if(!dialog) return
-                var focusable = dialog.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')
-                if(focusable.length === 0) return
-                var first = focusable[0]
-                var last = focusable[focusable.length - 1]
-                if(e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
-                else if(!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
-            }
-        }
-        document.addEventListener("mousedown", closeCtx)
-        document.addEventListener("keydown", onKeydown)
-        return () => {
-            clearInterval(t)
-            if(alertTimer) { clearTimeout(alertTimer) }
-            document.removeEventListener("mousedown", closeCtx)
-            document.removeEventListener("keydown", onKeydown)
-            if(ytInfoPollId) { clearInterval(ytInfoPollId) }
-            if(ytDlPollId) { clearInterval(ytDlPollId) }
-            if(ytPlPollId) { clearInterval(ytPlPollId) }
-        }
-    }, [])
-
-    var post = (method, id, extra) => {
-        var body = extra || {}
-        body.id = id
-        asyncBridge(method, JSON.stringify(body), function(d) {
-            if(d && !d.ok) { alert = d.error || "Operation failed" }
-            refresh()
-        }, true)
+        i = i + 1u
     }
+    var hh = (s.at(0u) - '0') * 10 + (s.at(1u) - '0')
+    var mm = (s.at(3u) - '0') * 10 + (s.at(4u) - '0')
+    return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59
+}
 
-    var call = (method, body, onDone) => {
-        asyncBridge(method, JSON.stringify(body || {}), function(d) {
-            if(d && !d.ok) { showToast(d.error || "Operation failed", "error") }
-            refresh()
-            if(onDone) { onDone(d) }
-        }, true)
-    }
+// ---- Application model ---------------------------------------------------
+@direct_init
+public struct CdmUi {
+    var dm : *mut DownloadManager
+    var settings : CdmSettings
 
-    var addDownload = () => {
-        var u = addUrl.trim() || newUrl.trim()
-        if(u === "" || busy) return
-        var body = { url: u }
-        if(addDir.trim() !== "") body.dir = addDir.trim()
-        if(addName.trim() !== "") body.filename = addName.trim()
-        if(addCategory !== "Other") body.category = addCategory
-        var p = parseInt(addPriority)
-        if(!isNaN(p) && p >= 0) body.priority = p
-        var sl = parseInt(addSpeedLimit)
-        if(!isNaN(sl) && sl > 0) body.speed_limit_kbps = sl
-        asyncBridge("add", JSON.stringify(body), function(d) {
-            if(d && d.ok) {
-                newUrl = ""; addUrl = ""; addDir = ""; addName = ""; addCategory = "Other"; addPriority = "0"; addSpeedLimit = "0"
-                addOpen = false; alert = ""
-            } else {
-                alert = (d && d.error) || "Failed to add download"
-            }
-            refresh()
-        }, true)
-    }
+    // Queue snapshot (refreshed by `poll`).
+    var items : vector<DownloadItem>
+    // Stable item-id → slot table. `slot_ids[slot]` is the item id; slots are
+    // never reused so a stale command can only target a dead id, never a
+    // different live item.
+    var slot_ids : vector<string>
+    var slot_of : ordered_map<string, u32>
+    var next_slot : u32
 
-    var applySettings = () => {
-        if(!settings) return
-        // settings_get always returns all fields, so no || fallback needed.
-        // Using || would incorrectly override 0 values (e.g. connect_timeout=0).
-        var body = {
-            download_dir: settings.download_dir,
-            max_concurrent: settings.max_concurrent,
-            max_segments: settings.max_segments,
-            speed_limit_kbps: settings.speed_limit_kbps,
-            duplicate_action: settings.duplicate_action,
-            enable_resume: settings.enable_resume,
-            allow_segments: settings.allow_segments,
-            use_categories: settings.use_categories,
-            auto_resume_failed: settings.auto_resume_failed,
-            max_retries: settings.max_retries,
-            retry_delay_ms: settings.retry_delay_ms,
-            user_agent: settings.user_agent,
-            cookie_file: settings.cookie_file,
-            verify_ssl: settings.verify_ssl,
-            connect_timeout: settings.connect_timeout,
-            max_download_size: settings.max_download_size,
-            min_disk_space_mb: settings.min_disk_space_mb,
-            post_download_cmd: settings.post_download_cmd,
-            yt_quality: settings.yt_quality,
-            yt_format: settings.yt_format,
-            yt_audio_only: settings.yt_audio_only,
-            yt_max_playlist_items: settings.yt_max_playlist_items,
-            yt_playlist_start: settings.yt_playlist_start || 0,
-            yt_playlist_end: settings.yt_playlist_end || 0,
-            yt_playlist_items: settings.yt_playlist_items || "",
-            referer_header: settings.referer_header,
-            auth_header: settings.auth_header,
-            force_ipv4: settings.force_ipv4,
-            force_ipv6: settings.force_ipv6,
-            filename_template: settings.filename_template,
-            checksum: settings.checksum,
-            notifications_enabled: settings.notifications_enabled,
-            language: settings.language,
-            max_history: settings.max_history,
-            theme: settings.theme,
-            yt_output_template: settings.yt_output_template,
-            yt_audio_format: settings.yt_audio_format,
-            yt_audio_quality: settings.yt_audio_quality,
-            yt_recode_video: settings.yt_recode_video,
-            yt_merge_output_format: settings.yt_merge_output_format,
-            yt_write_subs: settings.yt_write_subs,
-            yt_write_auto_subs: settings.yt_write_auto_subs,
-            yt_sub_langs: settings.yt_sub_langs,
-            yt_embed_subs: settings.yt_embed_subs,
-            yt_convert_subs: settings.yt_convert_subs,
-            yt_embed_metadata: settings.yt_embed_metadata,
-            yt_embed_thumbnail: settings.yt_embed_thumbnail,
-            yt_write_description: settings.yt_write_description,
-            yt_write_info_json: settings.yt_write_info_json,
-            yt_write_comments: settings.yt_write_comments,
-            yt_restrict_filenames: settings.yt_restrict_filenames,
-            yt_trim_filenames: settings.yt_trim_filenames,
-            yt_no_overwrites: settings.yt_no_overwrites,
-            yt_proxy: settings.yt_proxy,
-            yt_geo_bypass: settings.yt_geo_bypass,
-            yt_geo_bypass_country: settings.yt_geo_bypass_country,
-            yt_extractor_retries: settings.yt_extractor_retries,
-            yt_socket_timeout: settings.yt_socket_timeout,
-            yt_exec_cmd: settings.yt_exec_cmd,
-            yt_ffmpeg_location: settings.yt_ffmpeg_location,
-            yt_remove_sponsorblock: settings.yt_remove_sponsorblock,
-            yt_sponsorblock_mark: settings.yt_sponsorblock_mark,
-            yt_source_address: settings.yt_source_address,
-            yt_legacy_server_connect: settings.yt_legacy_server_connect,
-            yt_no_check_certificates: settings.yt_no_check_certificates,
-            ffmpeg_video_codec: settings.ffmpeg_video_codec,
-            ffmpeg_audio_codec: settings.ffmpeg_audio_codec,
-            ffmpeg_audio_bitrate: settings.ffmpeg_audio_bitrate,
-            bandwidth_limit_per: settings.bandwidth_limit_per,
-            auto_rename_duplicates: settings.auto_rename_duplicates,
-            move_completed_to: settings.move_completed_to,
-            clipboard_monitor: settings.clipboard_monitor,
-            proxy_host: settings.proxy_host,
-            proxy_port: settings.proxy_port
-        }
-        call("settings_set", body, function(d) {
-            if(d && d.ok) {
-                alert = "Settings saved"
-                showSettings = false
-            }
-            refreshSettings()
-        })
-    }
+    // Filters / view state.
+    var filter : u8
+    var category_filter : int
+    var search : string
+    var sort_mode : u8
+    var last_poll_ms : double
+    var last_yt_poll_ms : double
+    var last_tools_poll_ms : double
 
-    // Edit one settings field in the draft. Used by Reset buttons.
-    var resetField = (key) => {
-        if(!settings) return
-        settings[key] = ""
-        if(key === "connect_timeout" || key === "yt_socket_timeout") { settings[key] = 30 }
-        if(key === "yt_extractor_retries") { settings[key] = 3 }
-        if(key === "max_retries") { settings[key] = 5 }
-        if(key === "retry_delay_ms") { settings[key] = 5000 }
-        if(key === "max_segments") { settings[key] = 4 }
-        if(key === "max_concurrent") { settings[key] = 3 }
-        if(key === "speed_limit_kbps" || key === "bandwidth_limit_per" || key === "max_download_size" || key === "min_disk_space_mb" || key === "max_history" || key === "yt_max_playlist_items" || key === "yt_trim_filenames" || key === "proxy_port") { settings[key] = 0 }
-    }
+    // Add-download dialog.
+    var add_open : bool
+    var add_url : string
+    var add_dir : string
+    var add_filename : string
+    var add_priority : string
+    var add_segments : string
+    var add_speed : string
+    var add_category : u8
+    var add_error : string
 
-    // ---- YouTube functions ----
-    var showToast = (msg, type) => {
-        toastMsg = msg
-        toastType = type || "info"
-        toastVisible = true
-        setTimeout(() => { toastVisible = false }, 4000)
-    }
+    // Per-row overflow menu (only one open at a time; NO_SLOT = closed).
+    var menu_slot : u32
 
-    // Clipboard helper: navigator.clipboard often silently fails inside a WebKit
-    // webview (no secure context / focus / permission), so fall back to the
-    // legacy execCommand("copy") path which works synchronously here.
-    var copyText = (txt) => {
-        try {
-            if(navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(txt)
-                return
-            }
-        } catch (e) { }
-        try {
-            var ta = document.createElement("textarea")
-            ta.value = txt
-            ta.style.position = "fixed"
-            ta.style.opacity = "0"
-            document.body.appendChild(ta)
-            ta.select()
-            document.execCommand("copy")
-            document.body.removeChild(ta)
-        } catch (e) { }
-    }
+    // Pending destructive action (remove / restart / remove file / clear
+    // finished) waiting for the user's confirmation.
+    var confirm_open : bool
+    var confirm_kind : u8
+    var confirm_slot : u32
+    var confirm_title : string
+    var confirm_desc : string
 
-    var toolsFallback = () => ({
-        yt_dlp: { name: "yt-dlp", status: "not_installed", version: "", path: "", error: "", progress: 0 },
-        ffmpeg: { name: "ffmpeg", status: "not_installed", version: "", path: "", error: "", progress: 0 },
-        both_ready: false
-    })
+    // Edit dialog.
+    var edit_open : bool
+    var edit_id : string
+    var edit_dir : string
+    var edit_filename : string
+    var edit_priority : string
+    var edit_segments : string
+    var edit_speed : string
+    var edit_category : u8
+    var edit_error : string
 
-    // Fetch yt-dlp/ffmpeg install status. The Tools tab must NEVER stay stuck on
-    // "checking...": if the bridge call throws synchronously (bridge not ready) or
-    // its promise never resolves, we keep a safe fallback instead of leaving
-    // `ytTools` null. The real status replaces the fallback as soon as the bridge
-    // responds.
-    //
-    // NOTE: the webview framework already parses the native JSON string into a JS
-    // object before resolving the promise (every other `asyncBridge` consumer here
-    // reads `d.items`/`d.x` directly, not a string). So do NOT `JSON.parse` the
-    // result here — parsing an already-parsed object throws and the silent catch
-    // would leave `ytTools` stuck on the "not_installed" fallback forever. Only
-    // parse if we somehow get a raw string.
-    var refreshTools = () => {
-        if(!ytTools) { ytTools = toolsFallback() }
-        try {
-            window.webview_bridge.call("yt_status", "{}")
-                .then(function(res) {
-                    try {
-                        var r = (typeof res === "string") ? JSON.parse(res) : res
-                        ytToolsRaw = (typeof res === "string") ? res : JSON.stringify(res)
-                        if(r && r.yt_dlp) { ytTools = r }
-                    } catch (e) {
-                        ytToolsRaw = "[refreshTools parse error] " + (e && e.message ? e.message : e)
-                        if(window.__reportError) { window.__reportError("yt_status parse failed: " + (e && e.message ? e.message : e), (e && e.stack) ? e.stack : "") }
-                    }
-                })
-                .catch(function(err) {
-                    var msg = "[yt_status BRIDGE REJECTED] " + (err && err.message ? err.message : ("" + err))
-                    ytToolsRaw = msg
-                    if(window.__reportError) { window.__reportError(msg, (err && err.stack) ? err.stack : "") }
-                })
-        } catch (e) {
-            ytToolsRaw = "[yt_status call threw] " + (e && e.message ? e.message : e)
-            if(window.__reportError) { window.__reportError("yt_status call failed: " + (e && e.message ? e.message : e), (e && e.stack) ? e.stack : "") }
-        }
-    }
+    // Change-URL dialog.
+    var change_open : bool
+    var change_id : string
+    var change_url_value : string
+    var change_error : string
 
-    var pollToolProgress = null
+    // YouTube dialog. Info is projected into model-owned POD fields: a parsed
+    // YtVideoInfo/YtPlaylistInfo has no copy() and must never be stored here.
+    var yt_open : bool
+    var yt_url : string
+    var yt_error : string
+    var yt_loading : bool
+    var yt_has_info : bool
+    var yt_is_playlist : bool
+    var yt_title : string
+    var yt_duration : string
+    var yt_playlist_title : string
+    var yt_entry_count : int
+    var yt_video_formats : vector<YtFormat>
+    var yt_audio_formats : vector<YtFormat>
+    var yt_entries : vector<YtEntryView>
+    var yt_format_mode : u8
+    var yt_selected_video : int
+    var yt_selected_audio : int
+    var yt_min_quality : int
+    var yt_max_quality : int
+    var yt_auto_merge : bool
+    var yt_delete_separate : bool
+    var yt_max_retries : int
+    var yt_downloading : bool
+    var yt_dl_progress : double
+    var yt_dl_status : string
+    var yt_dl_error : string
+    var yt_pl_mode : bool
+    var yt_pl_videos : vector<YtPlVideoView>
+    var yt_pl_container_id : string
+    var yt_pl_expanded : bool
 
-    var installTool = (toolName) => {
-        console.log("[CDM-JS] installTool called for: " + toolName)
-        ytInstallingTool = toolName
-        ytInstallProgress = 0
-        showToast("Installing " + toolName + "...", "info")
-        console.log("[CDM-JS] calling yt_install bridge...")
-        asyncBridge("yt_install", JSON.stringify({ tool: toolName }), function(d) {
-            console.log("[CDM-JS] yt_install returned: " + JSON.stringify(d))
-            if(!d || !d.ok) {
-                ytInstallingTool = ""
-                showToast("Failed to install " + toolName + ": " + ((d && d.error) || "unknown error"), "error")
-                return
-            }
-            console.log("[CDM-JS] starting poll...")
-            if(pollToolProgress) { clearInterval(pollToolProgress) }
-            pollToolProgress = setInterval(() => {
-                asyncBridge("yt_status", "{}", function(status) {
-                    console.log("[CDM-JS] poll status: " + JSON.stringify(status))
-                    var st = (typeof status === "string") ? JSON.parse(status) : status
-                    var toolInfo = null
-                    if(toolName === "yt-dlp" && st.yt_dlp) toolInfo = st.yt_dlp
-                    if(toolName === "ffmpeg" && st.ffmpeg) toolInfo = st.ffmpeg
-                    if(!toolInfo) {
-                        if(window.__reportError) { window.__reportError("yt poll: no toolInfo for " + toolName + " (status was " + (typeof status) + ")") }
-                        return
-                    }
-                    if(toolInfo.status === "downloading") {
-                        ytInstallProgress = toolInfo.progress || 0
-                        ytTools = st
-                    } else if(toolInfo.status === "installed") {
-                        clearInterval(pollToolProgress)
-                        pollToolProgress = null
-                        ytInstallingTool = ""
-                        ytInstallProgress = 0
-                        ytTools = st
-                        showToast(toolName + " installed successfully!", "success")
-                        refreshTools()
-                    } else if(toolInfo.status === "error") {
-                        clearInterval(pollToolProgress)
-                        pollToolProgress = null
-                        ytInstallingTool = ""
-                        ytInstallProgress = 0
-                        ytTools = st
-                        showToast("Failed to install " + toolName + ": " + (toolInfo.error || "unknown error"), "error")
-                    }
-                })
-            }, 500)
-        })
-    }
+    // Tools dialog.
+    var tools_open : bool
+    var tools_yt_status : string
+    var tools_ff_status : string
+    var tools_yt_path : string
+    var tools_ff_path : string
+    var tools_yt_version : string
+    var tools_ff_version : string
+    var tools_yt_progress : double
+    var tools_ff_progress : double
+    var tools_yt_error : string
+    var tools_ff_error : string
+    var tools_both_ready : bool
+    var tools_downloading : bool
+    var tools_installing : int   // 0 = yt-dlp, 1 = ffmpeg, -1 = none
+    var tools_dl_progress : double
+    var tools_error : string
 
-    var openYtDownload = () => {
-        ytUrl = ""
-        ytInfo = null
-        ytError = ""
-        ytSelectedFormat = "best"
-        ytSelectedAudio = "best"
-        ytFormatMode = "merged"
-        ytAudioExpanded = false
-        ytAutoMerge = true
-        ytDeleteSeparate = true
-        ytDownloading = false
-        ytPlaylistEntries = []
-        ytPlaylistSelected = []
-        ytOpen = true
-        refreshTools()
-    }
+    // Settings dialog.
+    var settings_open : bool
+    var set_dir : string
+    var set_concurrent : string
+    var set_segments : string
+    var set_speed : string
+    var set_retries : string
+    var set_retry_delay : string
+    var set_duplicate : u8
+    var set_auto_resume : bool
+    var set_error : string
+    var set_cat_docs : string
+    var set_cat_programs : string
+    var set_cat_video : string
+    var set_cat_music : string
+    var set_cat_compressed : string
+    var set_user_agent : string
+    var set_cookie_file : string
+    var set_connect_timeout : string
+    var set_proxy_host : string
+    var set_proxy_port : string
+    var set_max_size : string
+    var set_min_disk : string
+    var set_post_cmd : string
+    var set_yt_quality : string
+    var set_yt_format : string
+    var set_yt_max : string
+    var set_yt_proxy : string
+    var set_verify_ssl : bool
+    var set_yt_audio_only : bool
+    var set_theme : u8
 
-    var fmtVideoLabel = (fmt) => {
-        var hasVid = fmt.vcodec && fmt.vcodec !== "none"
-        var hasAud = fmt.acodec && fmt.acodec !== "none"
-        var combined = hasVid && hasAud
-        var lbl = fmt.format_note || ""
-        if(fmt.height > 0) { lbl = fmt.height + "p" }
-        if(fmt.fps > 30) { lbl += " " + fmt.fps + "fps" }
-        if(combined) { lbl += " (audio+video)" }
-        else if(hasVid && !hasAud) { lbl += " [video only]" }
-        else if(!hasVid && hasAud) { lbl += " [audio only]" }
-        if(fmt.ext) { lbl += " \u2022 " + fmt.ext }
-        return lbl
-    }
-    var fmtVideoSize = (fmt) => {
-        if(fmt.filesize > 0) { return (fmt.filesize / 1048576).toFixed(1) + " MB" }
-        if(fmt.filesize_approx > 0) { return "~" + (fmt.filesize_approx / 1048576).toFixed(1) + " MB" }
-        return fmt.format_id
-    }
+    // Settings fields added for full CdmSettings coverage. Text fields hold
+    // the dialog's raw text; booleans mirror a switch.
+    var set_min_segment : string
+    var set_temp_folder : string
+    var set_referer : string
+    var set_auth : string
+    var set_filename_template : string
+    var set_checksum : string
+    var set_language : string
+    var set_max_history : string
+    var set_sched_start : string
+    var set_sched_end : string
+    var set_per_limit : string
+    var set_yt_output : string
+    var set_yt_audio_format : string
+    var set_yt_audio_quality : string
+    var set_yt_recode : string
+    var set_yt_merge : string
+    var set_yt_sub_langs : string
+    var set_yt_convert_subs : string
+    var set_yt_pl_start : string
+    var set_yt_pl_end : string
+    var set_yt_pl_items : string
+    var set_yt_geo_country : string
+    var set_yt_extractor_retries : string
+    var set_yt_socket_timeout : string
+    var set_yt_username : string
+    var set_yt_password : string
+    var set_yt_exec : string
+    var set_yt_ffmpeg : string
+    var set_yt_sb_mark : string
+    var set_yt_source_addr : string
+    var set_yt_trim : string
+    var set_ff_vcodec : string
+    var set_ff_acodec : string
+    var set_ff_abitrate : string
+    var set_move_completed : string
 
-    var fmtAudioLabel = (fmt) => {
-        var lbl = ""
-        if(fmt.abr && fmt.abr > 0) { lbl = fmt.abr + " kbps" }
-        if(fmt.acodec && fmt.acodec != "none") { lbl += " \u2022 " + fmt.acodec }
-        if(fmt.ext) { lbl += " \u2022 " + fmt.ext }
-        return lbl || fmt.format_id
-    }
+    var set_enable_resume : bool
+    var set_allow_segments : bool
+    var set_use_categories : bool
+    var set_force_ipv4 : bool
+    var set_force_ipv6 : bool
+    var set_notifications : bool
+    var set_clipboard : bool
+    var set_scheduler : bool
+    var set_yt_write_subs : bool
+    var set_yt_write_auto_subs : bool
+    var set_yt_embed_subs : bool
+    var set_yt_embed_metadata : bool
+    var set_yt_embed_thumbnail : bool
+    var set_yt_write_description : bool
+    var set_yt_write_info_json : bool
+    var set_yt_write_comments : bool
+    var set_yt_restrict_filenames : bool
+    var set_yt_no_overwrites : bool
+    var set_yt_geo_bypass : bool
+    var set_yt_netrc : bool
+    var set_yt_remove_sponsorblock : bool
+    var set_yt_legacy_connect : bool
+    var set_yt_no_check_certs : bool
+    var set_auto_rename : bool
+    // Inline success/notice line under the settings form (export/import).
+    var set_notice : string
+    // Non-blocking GTK file/folder picker opened from Settings. Only one can
+    // be active at a time; `file_dialog_kind` says what to do with its path.
+    var file_dialog : ui_native::GtkFileDialog
+    var file_dialog_kind : u8
 
-    var pollYtInfo = () => {
-        asyncBridge("yt_info_poll", "{}", function(d) {
-            jsLog("pollYtInfo typeof(d)=" + typeof d + " d=" + (typeof d === "string" ? d : JSON.stringify(d)))
-            if(d.done) {
-                if(ytInfoPollId) { clearInterval(ytInfoPollId); ytInfoPollId = null }
-                if(d.error) {
-                    ytLoading = false
-                    ytError = d.error
-                    return
-                }
-                // Done — fetch the full info in a separate bridge call.
-                // The webview library automatically chunks large responses.
-                if(d.has_info) {
-                    asyncBridge("yt_info_get", "{}", function(infoJson) {
-                        jsLog("yt_info_get callback fired, typeof=" + typeof infoJson + " len=" + (infoJson ? infoJson.length : 0))
-                        ytLoading = false
-                        try {
-                            var parsed = (typeof infoJson === "string") ? JSON.parse(infoJson) : infoJson
-                            ytInfo = parsed
-                            ytSelectedFormat = "best"
-                            jsLog("ytInfo set, title=" + (parsed ? (parsed.title || "?") : "null") + " is_playlist=" + (parsed ? parsed.is_playlist : "?"))
-                            if(parsed.is_playlist && parsed.entries) {
-                                ytPlaylistEntries = parsed.entries
-                                ytPlaylistSelected = parsed.entries.map((_, i) => i)
-                            }
-                        } catch(e) {
-                            ytError = "Failed to parse video info: " + e.message
-                            jsLog("yt_info_get parse error: " + e.message)
-                        }
-                    })
-                } else {
-                    ytLoading = false
-                }
-            }
-        })
-    }
+    // Toast.
+    var toast_open : bool
+    var toast_text : string
+    var toast_tone : ToastTone
+    var toast_at : double
 
-    var pollYtDownload = () => {
-        asyncBridge("yt_download_poll", "{}", function(d) {
-            ytDlProgress = d.progress || 0
-            ytDlSpeed = d.speed || ""
-            ytDlEta = d.eta || ""
-            ytDlStatus = d.status || ""
-            ytDlVideoId = d.video_task_id || ""
-            ytDlAudioId = d.audio_task_id || ""
-            ytDlMergeStatus = d.merge_status || ""
-            ytDlMergeError = d.merge_error || ""
-            ytDlNeedsMerge = d.needs_merge || false
-            if(d.container_id) { ytDlContainerId = d.container_id }
-            if(d.title) { ytDlTitle = d.title }
-            // Keep polling while merge is in progress (waiting or merging).
-            if(d.needs_merge && (d.merge_status === "waiting" || d.merge_status === "merging")) {
-                return
-            }
-            if(d.done) {
-                if(ytDlPollId) { clearInterval(ytDlPollId); ytDlPollId = null }
-                ytDownloading = false
-                if(d.error && !d.needs_merge) {
-                    ytDlError = d.error
-                    showToast("Download failed: " + d.error, "error")
-                } else if(d.merge_status === "merged") {
-                    ytDlDone = true
-                    showToast("Download merged successfully", "success")
-                    refresh()
-                } else if(d.merge_status === "failed") {
-                    ytDlDone = true
-                    showToast("Merge failed: " + (d.merge_error || "unknown"), "error")
-                    refresh()
-                } else {
-                    ytDlDone = true
-                    showToast("Download complete", "success")
-                    refresh()
-                }
-            }
-        })
-    }
+    var theme_dark : bool
 
-    var pollYtPlaylist = () => {
-        asyncBridge("yt_download_playlist_poll", "{}", function(d) {
-            ytPlProgress = d.progress || 0
-            ytPlSpeed = d.speed || ""
-            ytPlEta = d.eta || ""
-            ytPlItemsDone = d.items_done || 0
-            ytPlItemsTotal = d.items_total || 0
-            if(d.videos) {
-                ytPlVideos = d.videos
-            }
-            if(d.container_id) { ytPlContainerId = d.container_id }
-            if(d.done) {
-                if(ytPlPollId) { clearInterval(ytPlPollId); ytPlPollId = null }
-                ytDownloading = false
-                if(d.error) {
-                    ytPlError = d.error
-                    showToast("Playlist download failed: " + d.error, "error")
-                } else {
-                    ytPlDone = true
-                    showToast("Playlist download complete!", "success")
-                    refresh()
-                }
-            }
-        })
-    }
-
-    var cancelYtInfo = () => {
-        asyncBridge("yt_cancel", "{}", function(d) {
-            ytLoading = false
-            if(ytInfoPollId) { clearInterval(ytInfoPollId); ytInfoPollId = null }
-            showToast("Info fetch cancelled", "info")
-        })
-    }
-
-    var cancelYtDownload = () => {
-        asyncBridge("yt_cancel", "{}", function(d) {
-            ytDownloading = false
-            if(ytDlPollId) { clearInterval(ytDlPollId); ytDlPollId = null }
-            if(ytPlPollId) { clearInterval(ytPlPollId); ytPlPollId = null }
-            showToast("Download cancelled", "info")
-        })
-    }
-
-    var fetchYtInfo = () => {
-        var u = ytUrl.trim()
-        if(u === "") return
-        if(!ytTools || (!ytTools.yt_dlp || !ytTools.yt_dlp.status || ytTools.yt_dlp.status !== "installed")) {
-            ytError = "yt-dlp is not installed. Open Setup Tools to install it."
-            return
-        }
-        ytLoading = true
-        ytError = ""
-        ytInfo = null
-        asyncBridge("yt_info", JSON.stringify({ url: u }), function(d) {
-            if(d.error) {
-                ytLoading = false
-                ytError = d.error
-                return
-            }
-            if(ytInfoPollId) { clearInterval(ytInfoPollId) }
-            ytInfoPollId = setInterval(pollYtInfo, 500)
-            pollYtInfo()
-        })
-    }
-
-    var startYtDownload = () => {
-        if(!ytInfo) return
-        ytDownloading = true
-        ytError = ""
-        ytDlProgress = 0
-        ytDlSpeed = ""
-        ytDlEta = ""
-        ytDlStatus = ""
-        var u = ytUrl.trim()
-        var fmt = ytSelectedFormat || "best"
-        // Never download an HLS (m3u8) format directly — the HTTP engine can't
-        // fetch playlists; yt-dlp is required for those. Fall back to "best".
-        if(fmt !== "best" && ytInfo && ytInfo.formats) {
-            var sel = ytInfo.formats.find((f) => f.format_id === fmt)
-            if(sel && sel.protocol && (sel.protocol.indexOf("m3u8") >= 0 || sel.protocol.indexOf("hls") >= 0)) {
-                fmt = "best"
-            }
-        }
-        var audioFmt = ytSelectedAudio || "best"
-        var mode = ytFormatMode || "merged"
-        if(ytInfo.is_playlist) {
-            ytPlVideos = []
-            ytPlExpanded = {}
-            var body = { url: u, format: fmt, mode: mode, audio_format: audioFmt, min_quality: ytMinQuality, max_quality: ytMaxQuality, max_retries: ytPlMaxRetries, auto_merge: ytAutoMerge, delete_separate: ytDeleteSeparate }
-            asyncBridge("yt_download_playlist", JSON.stringify(body), function(d) {
-                if(d.error) {
-                    ytDownloading = false
-                    ytError = d.error
-                    showToast("Playlist download failed: " + d.error, "error")
-                    return
-                }
-                // Close dialog immediately — download runs in background.
-                // Keep ytDownloading = true so the main list stays suppressed
-                // until pollYtPlaylist (d.done) clears it.
-                ytOpen = false
-                showToast("Playlist download queued", "success")
-                if(ytPlPollId) { clearInterval(ytPlPollId) }
-                ytPlPollId = setInterval(pollYtPlaylist, 1000)
-                pollYtPlaylist()
-                refresh()
-            })
-        } else {
-            var body = { url: u, format: fmt, mode: mode, audio_format: audioFmt, min_quality: ytMinQuality, max_quality: ytMaxQuality, auto_merge: ytAutoMerge, delete_separate: ytDeleteSeparate }
-            asyncBridge("yt_download", JSON.stringify(body), function(d) {
-                if(d.error) {
-                    ytDownloading = false
-                    ytError = d.error
-                    showToast("Download failed: " + d.error, "error")
-                    return
-                }
-                // Close dialog immediately — download runs in DM background
-                ytOpen = false
-                ytDownloading = false
-                showToast("Download queued in main queue", "success")
-                if(ytDlPollId) { clearInterval(ytDlPollId) }
-                ytDlPollId = setInterval(pollYtDownload, 1000)
-                pollYtDownload()
-                refresh()
-            })
+    @make func make(dm : *mut DownloadManager, s : CdmSettings) : CdmUi {
+        var dark = false
+        var darkv = string_view::make("dark")
+        if(s.theme.equals_view(&darkv)) { dark = true }
+        return CdmUi {
+            dm : dm, settings : s,
+            items : vector<DownloadItem>(),
+            slot_ids : vector<string>(), slot_of : ordered_map<string, u32>(), next_slot : 0u32,
+            filter : 0u8, category_filter : -1, search : string(), sort_mode : 0u8,
+            last_poll_ms : 0.0, last_yt_poll_ms : 0.0, last_tools_poll_ms : 0.0,
+            add_open : false, add_url : string(), add_dir : string(), add_filename : string(),
+            add_priority : string(), add_segments : string(), add_speed : string(),
+            add_category : 0u8, add_error : string(),
+            menu_slot : NO_SLOT,
+            confirm_open : false, confirm_kind : CONFIRM_NONE, confirm_slot : NO_SLOT,
+            confirm_title : string(), confirm_desc : string(),
+            edit_open : false, edit_id : string(), edit_dir : string(), edit_filename : string(),
+            edit_priority : string(), edit_segments : string(), edit_speed : string(),
+            edit_category : 0u8, edit_error : string(),
+            change_open : false, change_id : string(), change_url_value : string(), change_error : string(),
+            yt_open : false, yt_url : string(), yt_error : string(), yt_loading : false,
+            yt_has_info : false, yt_is_playlist : false, yt_title : string(), yt_duration : string(),
+            yt_playlist_title : string(), yt_entry_count : 0,
+            yt_video_formats : vector<YtFormat>(), yt_audio_formats : vector<YtFormat>(),
+            yt_entries : vector<YtEntryView>(),
+            yt_format_mode : 0u8, yt_selected_video : -1, yt_selected_audio : -1,
+            yt_min_quality : 0, yt_max_quality : 0,
+            yt_auto_merge : true, yt_delete_separate : true, yt_max_retries : 3,
+            yt_downloading : false, yt_dl_progress : 0.0, yt_dl_status : string(), yt_dl_error : string(),
+            yt_pl_mode : false, yt_pl_videos : vector<YtPlVideoView>(),
+            yt_pl_container_id : string(), yt_pl_expanded : false,
+            tools_open : false, tools_yt_status : string(), tools_ff_status : string(),
+            tools_yt_path : string(), tools_ff_path : string(),
+            tools_yt_version : string(), tools_ff_version : string(),
+            tools_yt_progress : 0.0, tools_ff_progress : 0.0,
+            tools_yt_error : string(), tools_ff_error : string(),
+            tools_both_ready : false, tools_downloading : false, tools_installing : -1, tools_dl_progress : 0.0,
+            tools_error : string(),
+            settings_open : false, set_dir : string(), set_concurrent : string(),
+            set_segments : string(), set_speed : string(), set_retries : string(),
+            set_retry_delay : string(), set_duplicate : 0u8, set_auto_resume : false,
+            set_error : string(),
+            set_cat_docs : string(), set_cat_programs : string(), set_cat_video : string(),
+            set_cat_music : string(), set_cat_compressed : string(),
+            set_user_agent : string(), set_cookie_file : string(), set_connect_timeout : string(),
+            set_proxy_host : string(), set_proxy_port : string(), set_max_size : string(),
+            set_min_disk : string(), set_post_cmd : string(),
+            set_yt_quality : string(), set_yt_format : string(), set_yt_max : string(), set_yt_proxy : string(),
+            set_verify_ssl : true, set_yt_audio_only : false, set_theme : 0u8,
+            set_min_segment : string(), set_temp_folder : string(), set_referer : string(),
+            set_auth : string(), set_filename_template : string(), set_checksum : string(),
+            set_language : string(), set_max_history : string(), set_sched_start : string(),
+            set_sched_end : string(), set_per_limit : string(), set_yt_output : string(),
+            set_yt_audio_format : string(), set_yt_audio_quality : string(),
+            set_yt_recode : string(), set_yt_merge : string(), set_yt_sub_langs : string(),
+            set_yt_convert_subs : string(), set_yt_pl_start : string(), set_yt_pl_end : string(),
+            set_yt_pl_items : string(), set_yt_geo_country : string(),
+            set_yt_extractor_retries : string(), set_yt_socket_timeout : string(),
+            set_yt_username : string(), set_yt_password : string(), set_yt_exec : string(),
+            set_yt_ffmpeg : string(), set_yt_sb_mark : string(), set_yt_source_addr : string(),
+            set_yt_trim : string(), set_ff_vcodec : string(), set_ff_acodec : string(),
+            set_ff_abitrate : string(),
+            set_move_completed : string(),
+            set_enable_resume : true, set_allow_segments : true, set_use_categories : true,
+            set_force_ipv4 : false, set_force_ipv6 : false, set_notifications : true,
+            set_clipboard : false, set_scheduler : false,
+            set_yt_write_subs : false, set_yt_write_auto_subs : false,
+            set_yt_embed_subs : false, set_yt_embed_metadata : true,
+            set_yt_embed_thumbnail : false, set_yt_write_description : false,
+            set_yt_write_info_json : false, set_yt_write_comments : false,
+            set_yt_restrict_filenames : false, set_yt_no_overwrites : true,
+            set_yt_geo_bypass : false, set_yt_netrc : false,
+            set_yt_remove_sponsorblock : false, set_yt_legacy_connect : false,
+            set_yt_no_check_certs : false, set_auto_rename : false,
+            set_notice : string(),
+            file_dialog : ui_native::GtkFileDialog.empty(), file_dialog_kind : FD_NONE,
+            toast_open : false, toast_text : string(), toast_tone : ToastTone.Info, toast_at : 0.0,
+            theme_dark : dark
         }
     }
 
-    var togglePlaylistEntry = (idx) => {
-        var pos = ytPlaylistSelected.indexOf(idx)
-        if(pos === -1) {
-            ytPlaylistSelected = ytPlaylistSelected.concat([idx])
-        } else {
-            ytPlaylistSelected = ytPlaylistSelected.filter(i => i !== idx)
+    // ---- data refresh ----
+    public func poll(&mut self) {
+        unsafe { snapshot_into(&mut *self.dm, &mut self.items) }
+        self.assign_slots()
+    }
+
+    // Give every item in the snapshot a permanent slot. Called from `poll`
+    // (never from `view`, which must not mutate the model).
+    func assign_slots(&mut self) {
+        unsafe {
+        var i : size_t = 0u
+        while(i < self.items.size()) {
+            var it = self.items.get_ptr(i)
+            var existing = self.slot_of.get_ptr(&it.id)
+            if(existing == null) {
+                var s = self.next_slot
+                self.slot_ids.push(it.id.copy())
+                self.slot_of.insert(it.id.copy(), s)
+                self.next_slot = s + 1u32
+            }
+            i = i + 1u
+        }
         }
     }
 
-    var selectAllPlaylist = () => {
-        ytPlaylistSelected = ytPlaylistEntries.map((_, i) => i)
-    }
-
-    var deselectAllPlaylist = () => {
-        ytPlaylistSelected = []
-    }
-
-    var fmtBytes = (b) => {
-        if(b == null) b = 0
-        if(b >= 1073741824) return (b / 1073741824).toFixed(2) + " GB"
-        if(b >= 1048576) return (b / 1048576).toFixed(2) + " MB"
-        if(b >= 1024) return (b / 1024).toFixed(1) + " KB"
-        return b + " B"
-    }
-
-    var fmtSpeed = (bps) => {
-        if(bps == null) bps = 0
-        if(bps <= 0) return ""
-        return fmtBytes(bps) + "/s"
-    }
-
-    var stateClass = (s) => "cdm-badge " +
-        (s === "Downloading" ? "cdm-badge-active" :
-         s === "Done" ? "cdm-badge-done" :
-         (s === "Failed" || s === "Cancelled") ? "cdm-badge-error" :
-         "cdm-badge-idle")
-
-    // Category -> neutral file icon class (theme renders the glyph).
-    var tileClass = (cat) => "cdm-ficon cdm-ficon-" +
-        (cat === "Documents" ? "documents" :
-         cat === "Programs" ? "programs" :
-         cat === "Video" ? "video" :
-         cat === "Music" ? "music" :
-         cat === "Compressed" ? "compressed" :
-         "other")
-    var ytPlayTile = "cdm-ficon cdm-ficon-yt"
-
-    var renderSegments = (segs) => {
-        return <div class="cdm-segments">
-            {segs.map((seg) => {
-                var segPct = seg.total > 0 ? (seg.copied * 100 / seg.total) : 0
-                var segClass = seg.done ? "cdm-seg-done" : (seg.copied > 0 ? "cdm-seg-active" : "cdm-seg-pending")
-                return <div class={"cdm-seg " + segClass}
-                    title={"Seg " + seg.index + ": " + fmtBytes(seg.copied) + " / " + fmtBytes(seg.total)}
-                    style={"width:" + (100 / segs.length) + "%;"}>
-                    <div class="cdm-seg-fill" style={"width:" + segPct + "%;"}></div>
-                </div>
-            })}
-        </div>
-    }
-
-    var filterMatches = (s, cat) => {
-        if(filter === "Active") {
-            if(s !== "Downloading" && s !== "Queued") return false
-        } else if(filter === "Done") {
-            if(s !== "Done") return false
-        } else if(filter === "Failed") {
-            if(s !== "Failed" && s !== "Cancelled") return false
-        } else if(filter === "Paused") {
-            if(s !== "Paused") return false
+    func slot_for(&self, id : &string) : u32 {
+        unsafe {
+        var p = self.slot_of.get_ptr(id)
+        if(p != null) { return *p }
+        return NO_SLOT
         }
-        if(catFilter !== "All") {
-            if(cat !== catFilter) return false
+    }
+
+    func matches(&self, it : &DownloadItem) : bool {
+        if(it.card_type == ITEM_TYPE_YT_CHILD) { return false }
+        if(self.search.size() > 0u) {
+            var sv = self.search.to_view()
+            if(!cdm_contains_ci(it.filename.to_view(), sv) && !cdm_contains_ci(it.url.to_view(), sv)) { return false }
         }
+        if(self.category_filter >= 0 && it.category != self.category_filter) { return false }
+        if(self.filter == 1u8) { return it.state == STATE_QUEUED || it.state == STATE_DOWNLOADING }
+        if(self.filter == 2u8) { return it.state == STATE_DONE }
+        if(self.filter == 3u8) { return it.state == STATE_FAILED || it.state == STATE_CANCELLED }
+        if(self.filter == 4u8) { return it.state == STATE_PAUSED }
         return true
     }
 
-    var openContextMenu = (e, item) => {
-        e.preventDefault()
-        e.stopPropagation()
-        ctxX = e.clientX
-        ctxY = e.clientY
-        ctxItem = item
-        ctxOpen = true
+    func sort_key(&self, it : &DownloadItem) : f64 {
+        if(self.sort_mode == 1u8) {
+            return (it.state as f64) * 1000000000.0 + (0.0 - it.created_at as f64)
+        }
+        if(self.sort_mode == 2u8) {
+            var pct = 0.0
+            if(it.total_bytes > 0) { pct = it.downloaded_bytes as f64 * 100.0 / it.total_bytes as f64 }
+            return 0.0 - pct
+        }
+        return 0.0 - it.created_at as f64
     }
 
-    var ctxAction = (method) => {
-        if(!ctxItem) return
-        if(method === "open_file") {
-            var path = ctxItem.dir + "/" + (ctxItem.display_name || ctxItem.filename)
-            asyncBridge("open_file", JSON.stringify({ path: path }), function(d) {
-                if(d && !d.ok) {
-                    showToast(d.error || "Could not open file", "error")
+    // Filtered + sorted index order for a snapshot. This is the single order
+    // computation per frame: the queue renders straight from its result.
+    public func compute_order(&self, items : &vector<DownloadItem>) : vector<u32> {
+        var order = vector<u32>()
+        unsafe {
+            var i : size_t = 0u
+            while(i < items.size()) {
+                var it = items.get_ptr(i)
+                if(self.matches(&*it)) { order.push(i as u32) }
+                i = i + 1u
+            }
+        }
+        return self.sort_order(items, order)
+    }
+
+    func order_before(&self, items : &vector<DownloadItem>, a : u32, b : u32) : bool {
+        unsafe {
+        var ka = self.sort_key(&*items.get_ptr(a as size_t))
+        var kb = self.sort_key(&*items.get_ptr(b as size_t))
+        if(ka == kb) { return a < b }   // stable: preserve snapshot order on ties
+        return ka < kb
+        }
+    }
+
+    // Bottom-up merge sort of queue indices: O(n log n) instead of the old
+    // O(n²) insertion sort, with one reusable scratch vector.
+    func sort_order(&self, items : &vector<DownloadItem>, order : vector<u32>) : vector<u32> {
+        if(order.size() < 2u) { return order }
+        var tmp = vector<u32>()
+        var z : size_t = 0u
+        while(z < order.size()) { tmp.push(0u32); z = z + 1u }
+        var width : size_t = 1u
+        while(width < order.size()) {
+            var lo : size_t = 0u
+            while(lo < order.size()) {
+                var mid = lo + width
+                if(mid > order.size()) { mid = order.size() }
+                var hi = lo + width * 2u
+                if(hi > order.size()) { hi = order.size() }
+                var a = lo
+                var bb = mid
+                var k = lo
+                while(a < mid && bb < hi) {
+                    if(self.order_before(items, order.at(bb), order.at(a))) { tmp.set(k, order.at(bb)); bb = bb + 1u }
+                    else { tmp.set(k, order.at(a)); a = a + 1u }
+                    k = k + 1u
                 }
-                refresh()
-            })
-        } else if(method === "show_in_folder") {
-            call("show_in_folder", { path: ctxItem.dir })
-        } else {
-            post(method, ctxItem.id)
+                while(a < mid) { tmp.set(k, order.at(a)); a = a + 1u; k = k + 1u }
+                while(bb < hi) { tmp.set(k, order.at(bb)); bb = bb + 1u; k = k + 1u }
+                lo = hi
+            }
+            var j : size_t = 0u
+            while(j < order.size()) { order.set(j, tmp.at(j)); j = j + 1u }
+            width = width * 2u
         }
-        ctxOpen = false
+        return order
     }
 
-    var CARD_NORMAL = 0
-    var CARD_PLAYLIST = 1
-    var CARD_YT_SINGLE = 2
-    var CARD_YT_CHILD = 3
-    // Children (video/audio streams of a playlist / single-YT job) are real DM
-    // tasks, but they live NESTED inside their parent card — never as top-level
-    // cards. Top-level cards are NORMAL, PLAYLIST, or YT_SINGLE.
-    var mainItems = items.filter((u) => u.card_type !== CARD_YT_CHILD)
-    var visibleItems = mainItems.filter((u) => {
-        if(!filterMatches(u.state, u.category)) return false
-        if(searchQuery.trim() !== "") {
-            var q = searchQuery.trim().toLowerCase()
-            var name = (u.display_name || u.filename || "").toLowerCase()
-            var url = (u.url || "").toLowerCase()
-            if(name.indexOf(q) === -1 && url.indexOf(q) === -1) return false
+    public func any_active(&self) : bool {
+        var i : size_t = 0u
+        while(i < self.items.size()) {
+            var it = self.items.get_ptr(i)
+            var st = unsafe(it.state)
+            if(st == STATE_QUEUED || st == STATE_DOWNLOADING) { return true }
+            i = i + 1u
         }
+        return false
+    }
+
+    // ---- text field plumbing ----
+    func sync_text(ctx : &mut UiCtx, k : Key, out : &mut string) : bool {
+        var st = ctx.text_state(text_input_edit_key(k))
+        if(st is Option.Some) {
+            var Some(v) = st else return false
+            out.clear()
+            out.append_view(&v.text)
+            return true
+        }
+        return false
+    }
+
+    func sync_add_fields(&mut self, ctx : &mut UiCtx) {
+        var _a = self.sync_text(ctx, k_add_url(), &mut self.add_url)
+        var _b = self.sync_text(ctx, k_add_dir(), &mut self.add_dir)
+        var _c = self.sync_text(ctx, k_add_name(), &mut self.add_filename)
+        var _d = self.sync_text(ctx, k_add_priority(), &mut self.add_priority)
+        var _e = self.sync_text(ctx, k_add_segments(), &mut self.add_segments)
+        var _f = self.sync_text(ctx, k_add_speed(), &mut self.add_speed)
+    }
+
+    func sync_settings_fields(&mut self, ctx : &mut UiCtx) {
+        var _a = self.sync_text(ctx, k_set_dir(), &mut self.set_dir)
+        var _b = self.sync_text(ctx, k_set_concurrent(), &mut self.set_concurrent)
+        var _c = self.sync_text(ctx, k_set_segments(), &mut self.set_segments)
+        var _d = self.sync_text(ctx, k_set_speed(), &mut self.set_speed)
+        var _e = self.sync_text(ctx, k_set_retries(), &mut self.set_retries)
+        var _f = self.sync_text(ctx, k_set_retry_delay(), &mut self.set_retry_delay)
+        var _g = self.sync_text(ctx, k_set_cat_docs(), &mut self.set_cat_docs)
+        var _h = self.sync_text(ctx, k_set_cat_programs(), &mut self.set_cat_programs)
+        var _i = self.sync_text(ctx, k_set_cat_video(), &mut self.set_cat_video)
+        var _j = self.sync_text(ctx, k_set_cat_music(), &mut self.set_cat_music)
+        var _k = self.sync_text(ctx, k_set_cat_compressed(), &mut self.set_cat_compressed)
+        var _l = self.sync_text(ctx, k_set_user_agent(), &mut self.set_user_agent)
+        var _m = self.sync_text(ctx, k_set_cookie_file(), &mut self.set_cookie_file)
+        var _n = self.sync_text(ctx, k_set_connect_timeout(), &mut self.set_connect_timeout)
+        var _o = self.sync_text(ctx, k_set_proxy_host(), &mut self.set_proxy_host)
+        var _p = self.sync_text(ctx, k_set_proxy_port(), &mut self.set_proxy_port)
+        var _q = self.sync_text(ctx, k_set_max_size(), &mut self.set_max_size)
+        var _r = self.sync_text(ctx, k_set_min_disk(), &mut self.set_min_disk)
+        var _s = self.sync_text(ctx, k_set_post_cmd(), &mut self.set_post_cmd)
+        var _t = self.sync_text(ctx, k_set_yt_quality(), &mut self.set_yt_quality)
+        var _u = self.sync_text(ctx, k_set_yt_format(), &mut self.set_yt_format)
+        var _v = self.sync_text(ctx, k_set_yt_max(), &mut self.set_yt_max)
+        var _w = self.sync_text(ctx, k_set_yt_proxy(), &mut self.set_yt_proxy)
+        var _x1 = self.sync_text(ctx, k_set_min_segment(), &mut self.set_min_segment)
+        var _x2 = self.sync_text(ctx, k_set_temp_folder(), &mut self.set_temp_folder)
+        var _x3 = self.sync_text(ctx, k_set_referer(), &mut self.set_referer)
+        var _x4 = self.sync_text(ctx, k_set_auth(), &mut self.set_auth)
+        var _x5 = self.sync_text(ctx, k_set_filename_template(), &mut self.set_filename_template)
+        var _x6 = self.sync_text(ctx, k_set_checksum(), &mut self.set_checksum)
+        var _x7 = self.sync_text(ctx, k_set_language(), &mut self.set_language)
+        var _x8 = self.sync_text(ctx, k_set_max_history(), &mut self.set_max_history)
+        var _x9 = self.sync_text(ctx, k_set_sched_start(), &mut self.set_sched_start)
+        var _x10 = self.sync_text(ctx, k_set_sched_end(), &mut self.set_sched_end)
+        var _x11 = self.sync_text(ctx, k_set_per_limit(), &mut self.set_per_limit)
+        var _x12 = self.sync_text(ctx, k_set_yt_output(), &mut self.set_yt_output)
+        var _x13 = self.sync_text(ctx, k_set_yt_audio_format(), &mut self.set_yt_audio_format)
+        var _x14 = self.sync_text(ctx, k_set_yt_audio_quality(), &mut self.set_yt_audio_quality)
+        var _x15 = self.sync_text(ctx, k_set_yt_recode(), &mut self.set_yt_recode)
+        var _x16 = self.sync_text(ctx, k_set_yt_merge(), &mut self.set_yt_merge)
+        var _x17 = self.sync_text(ctx, k_set_yt_sub_langs(), &mut self.set_yt_sub_langs)
+        var _x18 = self.sync_text(ctx, k_set_yt_convert_subs(), &mut self.set_yt_convert_subs)
+        var _x19 = self.sync_text(ctx, k_set_yt_pl_start(), &mut self.set_yt_pl_start)
+        var _x20 = self.sync_text(ctx, k_set_yt_pl_end(), &mut self.set_yt_pl_end)
+        var _x21 = self.sync_text(ctx, k_set_yt_pl_items(), &mut self.set_yt_pl_items)
+        var _x22 = self.sync_text(ctx, k_set_yt_geo_country(), &mut self.set_yt_geo_country)
+        var _x23 = self.sync_text(ctx, k_set_yt_extractor_retries(), &mut self.set_yt_extractor_retries)
+        var _x24 = self.sync_text(ctx, k_set_yt_socket_timeout(), &mut self.set_yt_socket_timeout)
+        var _x25 = self.sync_text(ctx, k_set_yt_username(), &mut self.set_yt_username)
+        var _x26 = self.sync_text(ctx, k_set_yt_password(), &mut self.set_yt_password)
+        var _x27 = self.sync_text(ctx, k_set_yt_exec(), &mut self.set_yt_exec)
+        var _x28 = self.sync_text(ctx, k_set_yt_ffmpeg(), &mut self.set_yt_ffmpeg)
+        var _x29 = self.sync_text(ctx, k_set_yt_sb_mark(), &mut self.set_yt_sb_mark)
+        var _x30 = self.sync_text(ctx, k_set_yt_source_addr(), &mut self.set_yt_source_addr)
+        var _x31 = self.sync_text(ctx, k_set_yt_trim(), &mut self.set_yt_trim)
+        var _x32 = self.sync_text(ctx, k_set_ff_vcodec(), &mut self.set_ff_vcodec)
+        var _x33 = self.sync_text(ctx, k_set_ff_acodec(), &mut self.set_ff_acodec)
+        var _x34 = self.sync_text(ctx, k_set_ff_abitrate(), &mut self.set_ff_abitrate)
+        var _x35 = self.sync_text(ctx, k_set_move_completed(), &mut self.set_move_completed)
+    }
+
+    func sync_edit_fields(&mut self, ctx : &mut UiCtx) {
+        var _a = self.sync_text(ctx, k_edit_dir(), &mut self.edit_dir)
+        var _b = self.sync_text(ctx, k_edit_name(), &mut self.edit_filename)
+        var _c = self.sync_text(ctx, k_edit_priority(), &mut self.edit_priority)
+        var _d = self.sync_text(ctx, k_edit_segments(), &mut self.edit_segments)
+        var _e = self.sync_text(ctx, k_edit_speed(), &mut self.edit_speed)
+    }
+
+    func sync_change_fields(&mut self, ctx : &mut UiCtx) {
+        var _a = self.sync_text(ctx, k_change_url(), &mut self.change_url_value)
+    }
+
+    func sync_search(&mut self, ctx : &mut UiCtx) {
+        var _changed = self.sync_text(ctx, k_search(), &mut self.search)
+    }
+
+    func focus_edit(&self, ctx : &mut UiCtx, k : Key, value : string_view) {
+        var _ = ctx.begin_edit(text_input_edit_key(k), value, false, false, 0u32)
+    }
+
+    // ---- toasts ----
+    public func show_toast(&mut self, msg : string_view, tone : ToastTone, ctx : &mut UiCtx) {
+        self.toast_text.clear()
+        self.toast_text.append_view(&msg)
+        self.toast_tone = tone
+        self.toast_open = true
+        self.toast_at = ctx.now_ms()
+        ctx.request_view()
+        // Keep frames coming so the toast can expire without user input.
+        ctx.request_frame()
+    }
+
+    // ---- add dialog ----
+    public func open_add(&mut self, ctx : &mut UiCtx) {
+        self.add_open = true
+        self.add_error = string()
+        self.add_url = string()
+        self.add_dir = string()
+        self.add_filename = string()
+        self.add_priority = string::make("0")
+        self.add_segments = string()
+        self.add_speed = string()
+        self.add_category = 0u8
+        var _ = ctx.begin_edit(text_input_edit_key(k_add_url()), string_view(""), false, false, 0u32)
+        ctx.request_view()
+    }
+
+    public func submit_add(&mut self, ctx : &mut UiCtx) {
+        self.sync_add_fields(ctx)
+        var urlv = self.add_url.to_view()
+        if(urlv.size() == 0u) { self.add_error = string("URL is required"); ctx.request_view(); return }
+        var verr = validate_url(urlv)
+        if(!verr.is_ok()) { self.add_error = verr.message.copy(); ctx.request_view(); return }
+
+        var cat = self.add_category as int
+        var dir = self.add_dir.copy()
+        if(dir.size() == 0u) { dir = self.settings.category_dir_for(cat as Category, urlv) }
+
+        var prio = 0
+        if(!cdm_parse_int_strict(self.add_priority.to_view(), 0, &mut prio)) { self.add_error = string("Priority must be a whole number"); ctx.request_view(); return }
+        var segs = 0
+        if(!cdm_parse_int_strict(self.add_segments.to_view(), 0, &mut segs)) { self.add_error = string("Segments must be a whole number"); ctx.request_view(); return }
+        var sl = 0
+        if(!cdm_parse_int_strict(self.add_speed.to_view(), 0, &mut sl)) { self.add_error = string("Speed limit must be a whole number"); ctx.request_view(); return }
+        var pv = validate_priority(prio)
+        if(!pv.is_ok()) { self.add_error = pv.message.copy(); ctx.request_view(); return }
+        var sgv = validate_segments(segs)
+        if(!sgv.is_ok()) { self.add_error = sgv.message.copy(); ctx.request_view(); return }
+        var slv = validate_task_speed_limit(sl as i64)
+        if(!slv.is_ok()) { self.add_error = slv.message.copy(); ctx.request_view(); return }
+        var namev = self.add_filename.to_view()
+        var dirv = dir.to_view()
+        // Per-item segments/speed are applied inside the library before the
+        // task is scheduled, so the runtime is built with them (the old code
+        // wrote them after start_pending had already spawned the worker).
+        var id = unsafe { add_task_ex_opts(&mut *self.dm, urlv, dirv, namev, prio, cat, segs, sl as i64) }
+        if(id.size() == 0u) {
+            self.add_error = string("Duplicate download skipped (file already exists).")
+            ctx.request_view()
+            return
+        }
+        self.add_open = false
+        self.show_toast(string_view("Download added"), ToastTone.Success, ctx)
+        self.poll()
+    }
+
+    // ---- edit / change-url dialogs ----
+    // Look up a snapshot item by id. The returned pointer is only valid until
+    // the next poll, so callers copy what they need before mutating the model.
+    func find_item(&self, id : &string) : *mut DownloadItem {
+        unsafe {
+            var i : size_t = 0u
+            while(i < self.items.size()) {
+                var it = self.items.get_ptr(i)
+                if(it.id.equals(id)) { return it }
+                i = i + 1u
+            }
+        }
+        return null
+    }
+
+    public func open_edit(&mut self, id : &string) {
+        var it = self.find_item(id)
+        if(it == null) { return }
+        self.edit_open = true
+        self.edit_error = string()
+        unsafe {
+            self.edit_id = it.id.copy()
+            self.edit_dir = it.dir.copy()
+            self.edit_filename = it.filename.copy()
+            self.edit_priority = int_to_string(it.priority)
+            self.edit_segments = int_to_string(it.max_segments)
+            self.edit_speed = int_to_string(it.speed_limit_kbps as int)
+            var cat = it.category
+            if(cat < 0 || cat > 5) { cat = 0 }
+            self.edit_category = cat as u8
+        }
+    }
+
+    public func submit_edit(&mut self, ctx : &mut UiCtx) {
+        self.sync_edit_fields(ctx)
+        if(self.edit_id.size() == 0u) { self.edit_open = false; return }
+        if(self.edit_dir.size() > 0u) {
+            var dv = validate_directory(self.edit_dir.to_view())
+            if(!dv.is_ok()) { self.edit_error = dv.message.copy(); ctx.request_view(); return }
+        }
+        var prio = 0
+        if(!cdm_parse_int_strict(self.edit_priority.to_view(), 0, &mut prio)) { self.edit_error = string("Priority must be a whole number"); ctx.request_view(); return }
+        var segs = 0
+        if(!cdm_parse_int_strict(self.edit_segments.to_view(), 0, &mut segs)) { self.edit_error = string("Segments must be a whole number"); ctx.request_view(); return }
+        var sl = 0
+        if(!cdm_parse_int_strict(self.edit_speed.to_view(), 0, &mut sl)) { self.edit_error = string("Speed limit must be a whole number"); ctx.request_view(); return }
+        var pv = validate_priority(prio)
+        if(!pv.is_ok()) { self.edit_error = pv.message.copy(); ctx.request_view(); return }
+        var sgv = validate_segments(segs)
+        if(!sgv.is_ok()) { self.edit_error = sgv.message.copy(); ctx.request_view(); return }
+        var slv = validate_task_speed_limit(sl as i64)
+        if(!slv.is_ok()) { self.edit_error = slv.message.copy(); ctx.request_view(); return }
+        // Every field is prefilled from the item, so passing them back only
+        // writes values the user actually saw; edit_item itself ignores an
+        // empty dir/filename and a zero segment count.
+        var ok = unsafe { edit_item(&mut *self.dm, &self.edit_id, self.edit_dir.to_view(),
+                                    self.edit_filename.to_view(), prio, segs, sl as i64,
+                                    self.edit_category as int) }
+        if(!ok) {
+            self.edit_error = string("Cannot edit a running item. Pause or cancel it first.")
+            ctx.request_view()
+            return
+        }
+        self.edit_open = false
+        self.show_toast(string_view("Download updated"), ToastTone.Success, ctx)
+        self.poll()
+    }
+
+    public func open_change(&mut self, id : &string) {
+        var it = self.find_item(id)
+        if(it == null) { return }
+        self.change_open = true
+        self.change_error = string()
+        unsafe {
+            self.change_id = it.id.copy()
+            self.change_url_value = it.url.copy()
+        }
+    }
+
+    public func submit_change(&mut self, ctx : &mut UiCtx) {
+        self.sync_change_fields(ctx)
+        if(self.change_id.size() == 0u) { self.change_open = false; return }
+        var verr = validate_url(self.change_url_value.to_view())
+        if(!verr.is_ok()) { self.change_error = verr.message.copy(); ctx.request_view(); return }
+        var ok = unsafe { change_url(&mut *self.dm, &self.change_id, self.change_url_value.to_view()) }
+        if(!ok) {
+            self.change_error = string("Cannot change the URL while the download is running. Pause or cancel it first.")
+            ctx.request_view()
+            return
+        }
+        self.change_open = false
+        self.show_toast(string_view("URL changed"), ToastTone.Success, ctx)
+        self.poll()
+    }
+
+    // ---- settings dialog ----
+    func category_override(&self, name : string_view) : string {
+        var k = name.to_string()
+        var v = self.settings.category_dirs.get(&k)
+        if(v is Option.Some) {
+            var Some(s) = v else unsafe { unreachable }
+            return s.copy()
+        }
+        return string()
+    }
+
+    public func open_settings(&mut self) {
+        self.close_file_dialog()
+        self.settings_open = true
+        self.set_error = string()
+        self.set_notice = string()
+        self.set_dir = self.settings.download_dir.copy()
+        self.set_concurrent = int_to_string(self.settings.max_concurrent)
+        self.set_segments = int_to_string(self.settings.max_segments)
+        self.set_speed = int_to_string(self.settings.speed_limit_kbps as int)
+        self.set_retries = int_to_string(self.settings.max_retries)
+        self.set_retry_delay = int_to_string(self.settings.retry_delay_ms as int)
+        self.set_duplicate = self.settings.duplicate_action as u8
+        self.set_auto_resume = self.settings.auto_resume_failed
+        self.set_cat_docs = self.category_override(string_view("documents"))
+        self.set_cat_programs = self.category_override(string_view("programs"))
+        self.set_cat_video = self.category_override(string_view("video"))
+        self.set_cat_music = self.category_override(string_view("music"))
+        self.set_cat_compressed = self.category_override(string_view("compressed"))
+        self.set_user_agent = self.settings.user_agent.copy()
+        self.set_cookie_file = self.settings.cookie_file.copy()
+        self.set_connect_timeout = int_to_string(self.settings.connect_timeout)
+        self.set_proxy_host = self.settings.proxy_host.copy()
+        self.set_proxy_port = int_to_string(self.settings.proxy_port)
+        self.set_max_size = int_to_string(self.settings.max_download_size as int)
+        self.set_min_disk = int_to_string(self.settings.min_disk_space_mb)
+        self.set_post_cmd = self.settings.post_download_cmd.copy()
+        self.set_yt_quality = self.settings.yt_quality.copy()
+        self.set_yt_format = self.settings.yt_format.copy()
+        self.set_yt_max = int_to_string(self.settings.yt_max_playlist_items)
+        self.set_yt_proxy = self.settings.yt_proxy.copy()
+        self.set_min_segment = int_to_string(self.settings.min_segment_size as int)
+        self.set_temp_folder = self.settings.temporary_folder.copy()
+        self.set_referer = self.settings.referer_header.copy()
+        self.set_auth = self.settings.auth_header.copy()
+        self.set_filename_template = self.settings.filename_template.copy()
+        self.set_checksum = self.settings.checksum.copy()
+        self.set_language = self.settings.language.copy()
+        self.set_max_history = int_to_string(self.settings.max_history)
+        self.set_sched_start = self.settings.download_scheduler_start.copy()
+        self.set_sched_end = self.settings.download_scheduler_end.copy()
+        self.set_per_limit = int_to_string(self.settings.bandwidth_limit_per as int)
+        self.set_yt_output = self.settings.yt_output_template.copy()
+        self.set_yt_audio_format = self.settings.yt_audio_format.copy()
+        self.set_yt_audio_quality = int_to_string(self.settings.yt_audio_quality)
+        self.set_yt_recode = self.settings.yt_recode_video.copy()
+        self.set_yt_merge = self.settings.yt_merge_output_format.copy()
+        self.set_yt_sub_langs = self.settings.yt_sub_langs.copy()
+        self.set_yt_convert_subs = self.settings.yt_convert_subs.copy()
+        self.set_yt_pl_start = int_to_string(self.settings.yt_playlist_start)
+        self.set_yt_pl_end = int_to_string(self.settings.yt_playlist_end)
+        self.set_yt_pl_items = self.settings.yt_playlist_items.copy()
+        self.set_yt_geo_country = self.settings.yt_geo_bypass_country.copy()
+        self.set_yt_extractor_retries = int_to_string(self.settings.yt_extractor_retries)
+        self.set_yt_socket_timeout = int_to_string(self.settings.yt_socket_timeout)
+        self.set_yt_username = self.settings.yt_username.copy()
+        self.set_yt_password = self.settings.yt_password.copy()
+        self.set_yt_exec = self.settings.yt_exec_cmd.copy()
+        self.set_yt_ffmpeg = self.settings.yt_ffmpeg_location.copy()
+        self.set_yt_sb_mark = self.settings.yt_sponsorblock_mark.copy()
+        self.set_yt_source_addr = self.settings.yt_source_address.copy()
+        self.set_yt_trim = int_to_string(self.settings.yt_trim_filenames)
+        self.set_ff_vcodec = self.settings.ffmpeg_video_codec.copy()
+        self.set_ff_acodec = self.settings.ffmpeg_audio_codec.copy()
+        self.set_ff_abitrate = self.settings.ffmpeg_audio_bitrate.copy()
+        self.set_move_completed = self.settings.move_completed_to.copy()
+        self.set_enable_resume = self.settings.enable_resume
+        self.set_allow_segments = self.settings.allow_segments
+        self.set_use_categories = self.settings.use_categories
+        self.set_force_ipv4 = self.settings.force_ipv4
+        self.set_force_ipv6 = self.settings.force_ipv6
+        self.set_notifications = self.settings.notifications_enabled
+        self.set_clipboard = self.settings.clipboard_monitor
+        self.set_scheduler = self.settings.download_scheduler_enabled
+        self.set_yt_write_subs = self.settings.yt_write_subs
+        self.set_yt_write_auto_subs = self.settings.yt_write_auto_subs
+        self.set_yt_embed_subs = self.settings.yt_embed_subs
+        self.set_yt_embed_metadata = self.settings.yt_embed_metadata
+        self.set_yt_embed_thumbnail = self.settings.yt_embed_thumbnail
+        self.set_yt_write_description = self.settings.yt_write_description
+        self.set_yt_write_info_json = self.settings.yt_write_info_json
+        self.set_yt_write_comments = self.settings.yt_write_comments
+        self.set_yt_restrict_filenames = self.settings.yt_restrict_filenames
+        self.set_yt_no_overwrites = self.settings.yt_no_overwrites
+        self.set_yt_geo_bypass = self.settings.yt_geo_bypass
+        self.set_yt_netrc = self.settings.yt_netrc
+        self.set_yt_remove_sponsorblock = self.settings.yt_remove_sponsorblock
+        self.set_yt_legacy_connect = self.settings.yt_legacy_server_connect
+        self.set_yt_no_check_certs = self.settings.yt_no_check_certificates
+        self.set_auto_rename = self.settings.auto_rename_duplicates
+        self.set_verify_ssl = self.settings.verify_ssl
+        self.set_yt_audio_only = self.settings.yt_audio_only
+        if(self.settings.theme.equals_view(string_view("dark"))) { self.set_theme = 2u8 }
+        else { self.set_theme = 1u8 }
+    }
+
+    public func submit_settings(&mut self, ctx : &mut UiCtx) {
+        self.sync_settings_fields(ctx)
+        var conc = cdm_parse_int(self.set_concurrent.to_view(), self.settings.max_concurrent)
+        var segs = cdm_parse_int(self.set_segments.to_view(), self.settings.max_segments)
+        var speed = cdm_parse_int(self.set_speed.to_view(), self.settings.speed_limit_kbps as int)
+        var retries = cdm_parse_int(self.set_retries.to_view(), self.settings.max_retries)
+        var rdelay = cdm_parse_int(self.set_retry_delay.to_view(), self.settings.retry_delay_ms as int)
+        var ctmo = cdm_parse_int(self.set_connect_timeout.to_view(), self.settings.connect_timeout)
+        var pport = cdm_parse_int(self.set_proxy_port.to_view(), self.settings.proxy_port)
+        var ytmax = cdm_parse_int(self.set_yt_max.to_view(), self.settings.yt_max_playlist_items)
+        var minseg = 0
+        if(!cdm_parse_int_strict(self.set_min_segment.to_view(), self.settings.min_segment_size as int, &mut minseg)) { self.set_error = string("Min segment size must be a whole number"); ctx.request_view(); return }
+        var maxhist = 0
+        if(!cdm_parse_int_strict(self.set_max_history.to_view(), self.settings.max_history, &mut maxhist)) { self.set_error = string("Max history must be a whole number"); ctx.request_view(); return }
+        var perlimit = 0
+        if(!cdm_parse_int_strict(self.set_per_limit.to_view(), self.settings.bandwidth_limit_per as int, &mut perlimit)) { self.set_error = string("Per-download limit must be a whole number"); ctx.request_view(); return }
+        var yt_aq = 0
+        if(!cdm_parse_int_strict(self.set_yt_audio_quality.to_view(), self.settings.yt_audio_quality, &mut yt_aq)) { self.set_error = string("Audio quality must be a whole number"); ctx.request_view(); return }
+        var yt_pls = 0
+        if(!cdm_parse_int_strict(self.set_yt_pl_start.to_view(), self.settings.yt_playlist_start, &mut yt_pls)) { self.set_error = string("Playlist start must be a whole number"); ctx.request_view(); return }
+        var yt_ple = 0
+        if(!cdm_parse_int_strict(self.set_yt_pl_end.to_view(), self.settings.yt_playlist_end, &mut yt_ple)) { self.set_error = string("Playlist end must be a whole number"); ctx.request_view(); return }
+        var yt_er = 0
+        if(!cdm_parse_int_strict(self.set_yt_extractor_retries.to_view(), self.settings.yt_extractor_retries, &mut yt_er)) { self.set_error = string("Extractor retries must be a whole number"); ctx.request_view(); return }
+        var yt_st = 0
+        if(!cdm_parse_int_strict(self.set_yt_socket_timeout.to_view(), self.settings.yt_socket_timeout, &mut yt_st)) { self.set_error = string("Socket timeout must be a whole number"); ctx.request_view(); return }
+        var yt_trim = 0
+        if(!cdm_parse_int_strict(self.set_yt_trim.to_view(), self.settings.yt_trim_filenames, &mut yt_trim)) { self.set_error = string("Filename length limit must be a whole number"); ctx.request_view(); return }
+        var maxsz = 0
+        if(!cdm_parse_int_strict(self.set_max_size.to_view(), 0, &mut maxsz)) { self.set_error = string("Max download size must be a whole number"); ctx.request_view(); return }
+        var mindisk = 0
+        if(!cdm_parse_int_strict(self.set_min_disk.to_view(), 0, &mut mindisk)) { self.set_error = string("Min disk space must be a whole number"); ctx.request_view(); return }
+
+        var cv = validate_max_concurrent(conc)
+        if(!cv.is_ok()) { self.set_error = cv.message.copy(); ctx.request_view(); return }
+        var sv = validate_max_segments(segs)
+        if(!sv.is_ok()) { self.set_error = sv.message.copy(); ctx.request_view(); return }
+        var slv = validate_speed_limit(speed as i64)
+        if(!slv.is_ok()) { self.set_error = slv.message.copy(); ctx.request_view(); return }
+        var rv = validate_max_retries(retries)
+        if(!rv.is_ok()) { self.set_error = rv.message.copy(); ctx.request_view(); return }
+        var rlv = validate_retry_delay(rdelay as i64)
+        if(!rlv.is_ok()) { self.set_error = rlv.message.copy(); ctx.request_view(); return }
+        if(ctmo <= 0) { self.set_error = string("Connect timeout must be greater than zero"); ctx.request_view(); return }
+        if(pport < 0 || pport > 65535) { self.set_error = string("Proxy port must be 0-65535"); ctx.request_view(); return }
+        if(ytmax < 0) { self.set_error = string("Max playlist items cannot be negative"); ctx.request_view(); return }
+        if(maxsz < 0) { self.set_error = string("Max download size cannot be negative"); ctx.request_view(); return }
+        if(mindisk < 0) { self.set_error = string("Min disk space cannot be negative"); ctx.request_view(); return }
+        if(minseg < 0) { self.set_error = string("Min segment size cannot be negative"); ctx.request_view(); return }
+        if(maxhist < 0) { self.set_error = string("Max history cannot be negative"); ctx.request_view(); return }
+        var plv = validate_speed_limit(perlimit as i64)
+        if(!plv.is_ok()) { self.set_error = plv.message.copy(); ctx.request_view(); return }
+        if(yt_aq < 0 || yt_aq > 10) { self.set_error = string("Audio quality must be 0-10"); ctx.request_view(); return }
+        if(yt_pls < 0) { self.set_error = string("Playlist start cannot be negative"); ctx.request_view(); return }
+        if(yt_ple < 0) { self.set_error = string("Playlist end cannot be negative"); ctx.request_view(); return }
+        if(yt_er < 0) { self.set_error = string("Extractor retries cannot be negative"); ctx.request_view(); return }
+        if(yt_st <= 0) { self.set_error = string("Socket timeout must be greater than zero"); ctx.request_view(); return }
+        if(yt_trim < 0) { self.set_error = string("Filename length limit cannot be negative"); ctx.request_view(); return }
+        if(self.set_force_ipv4 && self.set_force_ipv6) { self.set_error = string("IPv4 and IPv6 cannot both be forced"); ctx.request_view(); return }
+        if(self.set_temp_folder.size() > 0u) {
+            var tv = validate_directory(self.set_temp_folder.to_view())
+            if(!tv.is_ok()) { self.set_error = tv.message.copy(); ctx.request_view(); return }
+        }
+        if(self.set_move_completed.size() > 0u) {
+            var mv = validate_directory(self.set_move_completed.to_view())
+            if(!mv.is_ok()) { self.set_error = mv.message.copy(); ctx.request_view(); return }
+        }
+        if(self.set_yt_ffmpeg.size() > 0u) {
+            var fv = validate_directory(self.set_yt_ffmpeg.to_view())
+            if(!fv.is_ok()) { self.set_error = fv.message.copy(); ctx.request_view(); return }
+        }
+        if(self.set_sched_start.size() > 0u && !cdm_valid_hhmm(self.set_sched_start.to_view())) { self.set_error = string("Scheduler start must be HH:MM"); ctx.request_view(); return }
+        if(self.set_sched_end.size() > 0u && !cdm_valid_hhmm(self.set_sched_end.to_view())) { self.set_error = string("Scheduler end must be HH:MM"); ctx.request_view(); return }
+        if(self.set_scheduler && (self.set_sched_start.size() == 0u || self.set_sched_end.size() == 0u)) { self.set_error = string("Scheduler needs a start and end time"); ctx.request_view(); return }
+        // The download folder is always non-empty in the live manager, so an
+        // empty field is rejected rather than persisted as "" while the manager
+        // keeps the old directory.
+        if(self.set_dir.size() == 0u) { self.set_error = string("Download folder cannot be empty"); ctx.request_view(); return }
+        var dv = validate_directory(self.set_dir.to_view())
+        if(!dv.is_ok()) { self.set_error = dv.message.copy(); ctx.request_view(); return }
+
+        self.settings.download_dir = self.set_dir.copy()
+        self.settings.max_concurrent = conc
+        self.settings.max_segments = segs
+        self.settings.speed_limit_kbps = speed as i64
+        self.settings.max_retries = retries
+        self.settings.retry_delay_ms = rdelay as i64
+        self.settings.duplicate_action = self.set_duplicate as int
+        self.settings.auto_resume_failed = self.set_auto_resume
+        self.settings.user_agent = self.set_user_agent.copy()
+        self.settings.cookie_file = self.set_cookie_file.copy()
+        self.settings.connect_timeout = ctmo
+        self.settings.proxy_host = self.set_proxy_host.copy()
+        self.settings.proxy_port = pport
+        self.settings.max_download_size = maxsz as i64
+        self.settings.min_disk_space_mb = mindisk
+        self.settings.post_download_cmd = self.set_post_cmd.copy()
+        self.settings.yt_quality = self.set_yt_quality.copy()
+        self.settings.yt_format = self.set_yt_format.copy()
+        self.settings.yt_max_playlist_items = ytmax
+        self.settings.yt_proxy = self.set_yt_proxy.copy()
+        self.settings.min_segment_size = minseg as i64
+        self.settings.temporary_folder = self.set_temp_folder.copy()
+        self.settings.referer_header = self.set_referer.copy()
+        self.settings.auth_header = self.set_auth.copy()
+        self.settings.filename_template = self.set_filename_template.copy()
+        self.settings.checksum = self.set_checksum.copy()
+        self.settings.language = self.set_language.copy()
+        self.settings.max_history = maxhist
+        self.settings.download_scheduler_start = self.set_sched_start.copy()
+        self.settings.download_scheduler_end = self.set_sched_end.copy()
+        self.settings.bandwidth_limit_per = perlimit as i64
+        self.settings.yt_output_template = self.set_yt_output.copy()
+        self.settings.yt_audio_format = self.set_yt_audio_format.copy()
+        self.settings.yt_audio_quality = yt_aq
+        self.settings.yt_recode_video = self.set_yt_recode.copy()
+        self.settings.yt_merge_output_format = self.set_yt_merge.copy()
+        self.settings.yt_sub_langs = self.set_yt_sub_langs.copy()
+        self.settings.yt_convert_subs = self.set_yt_convert_subs.copy()
+        self.settings.yt_playlist_start = yt_pls
+        self.settings.yt_playlist_end = yt_ple
+        self.settings.yt_playlist_items = self.set_yt_pl_items.copy()
+        self.settings.yt_geo_bypass_country = self.set_yt_geo_country.copy()
+        self.settings.yt_extractor_retries = yt_er
+        self.settings.yt_socket_timeout = yt_st
+        self.settings.yt_username = self.set_yt_username.copy()
+        self.settings.yt_password = self.set_yt_password.copy()
+        self.settings.yt_exec_cmd = self.set_yt_exec.copy()
+        self.settings.yt_ffmpeg_location = self.set_yt_ffmpeg.copy()
+        self.settings.yt_sponsorblock_mark = self.set_yt_sb_mark.copy()
+        self.settings.yt_source_address = self.set_yt_source_addr.copy()
+        self.settings.yt_trim_filenames = yt_trim
+        self.settings.ffmpeg_video_codec = self.set_ff_vcodec.copy()
+        self.settings.ffmpeg_audio_codec = self.set_ff_acodec.copy()
+        self.settings.ffmpeg_audio_bitrate = self.set_ff_abitrate.copy()
+        self.settings.move_completed_to = self.set_move_completed.copy()
+        self.settings.enable_resume = self.set_enable_resume
+        self.settings.allow_segments = self.set_allow_segments
+        self.settings.use_categories = self.set_use_categories
+        self.settings.force_ipv4 = self.set_force_ipv4
+        self.settings.force_ipv6 = self.set_force_ipv6
+        self.settings.notifications_enabled = self.set_notifications
+        self.settings.clipboard_monitor = self.set_clipboard
+        self.settings.download_scheduler_enabled = self.set_scheduler
+        self.settings.yt_write_subs = self.set_yt_write_subs
+        self.settings.yt_write_auto_subs = self.set_yt_write_auto_subs
+        self.settings.yt_embed_subs = self.set_yt_embed_subs
+        self.settings.yt_embed_metadata = self.set_yt_embed_metadata
+        self.settings.yt_embed_thumbnail = self.set_yt_embed_thumbnail
+        self.settings.yt_write_description = self.set_yt_write_description
+        self.settings.yt_write_info_json = self.set_yt_write_info_json
+        self.settings.yt_write_comments = self.set_yt_write_comments
+        self.settings.yt_restrict_filenames = self.set_yt_restrict_filenames
+        self.settings.yt_no_overwrites = self.set_yt_no_overwrites
+        self.settings.yt_geo_bypass = self.set_yt_geo_bypass
+        self.settings.yt_netrc = self.set_yt_netrc
+        self.settings.yt_remove_sponsorblock = self.set_yt_remove_sponsorblock
+        self.settings.yt_legacy_server_connect = self.set_yt_legacy_connect
+        self.settings.yt_no_check_certificates = self.set_yt_no_check_certs
+        self.settings.auto_rename_duplicates = self.set_auto_rename
+        self.settings.verify_ssl = self.set_verify_ssl
+        self.settings.yt_audio_only = self.set_yt_audio_only
+        if(self.set_theme == 2u8) {
+            self.settings.theme = string::make("dark")
+            self.theme_dark = true
+            ctx.set_theme_mode(ThemeMode.Dark)
+        } else {
+            self.settings.theme = string::make("light")
+            self.theme_dark = false
+            ctx.set_theme_mode(ThemeMode.Light)
+        }
+
+        self.apply_category_overrides()
+        unsafe { apply_settings_to_dm(&mut *self.dm, &self.settings) }
+        if(!save_settings(&self.settings)) {
+            self.set_error = string("Could not save settings to disk.")
+            ctx.request_view()
+            return
+        }
+        self.settings_open = false
+        self.show_toast(string_view("Settings saved"), ToastTone.Success, ctx)
+    }
+
+    // ---- settings file/folder pickers ----
+    // The native GTK chooser is non-blocking: `open` creates it and returns;
+    // the GTK loop delivers the response into the handle, and `poll_file_dialog`
+    // (driven by Frame events, which keep being requested while it is pending)
+    // consumes it. Never block the UI thread with `run_modal` here.
+
+    func close_file_dialog(&mut self) {
+        self.file_dialog.close()
+        self.file_dialog_kind = FD_NONE
+    }
+
+    // First non-space character of a view (0 when the view is all whitespace).
+    func first_non_space(sv : string_view) : char {
+        var i : size_t = 0u
+        while(i < sv.size()) {
+            var c = sv.at(i)
+            if(c != ' ' && c != '\n' && c != '\t' && c != '\r') { return c }
+            i = i + 1u
+        }
+        return '\0'
+    }
+
+    // A folder picker is a save chooser with a placeholder name: GTK's file
+    // chooser API here only exposes OPEN/SAVE, so the user navigates into the
+    // wanted folder and accepts; the folder is the placeholder's parent.
+    func folder_of_picked(p : string_view) : string {
+        var pb = path::PathBuf.from_view(p)
+        if(fs::is_dir(&pb.as_path())) { return p.to_string() }
+        return path::raw::parent(p)
+    }
+
+    public func begin_file_pick(&mut self, kind : u8, ctx : &mut UiCtx) {
+        self.close_file_dialog()
+        var title = string_view::make("Choose folder")
+        var start_name = string()
+        var start_dir = string()
+        var save = true
+        var filters = vector<ui_native::NativeFileFilter>()
+        if(kind == FD_EXPORT_SETTINGS) {
+            title = string_view::make("Export settings")
+            save = true
+            start_name = string::make("cdm-settings.json")
+            start_dir = self.settings.download_dir.copy()
+            filters.push(ui_native::NativeFileFilter.filter("JSON settings", "*.json"))
+            filters.push(ui_native::NativeFileFilter.filter("All files", "*"))
+        } else if(kind == FD_IMPORT_SETTINGS) {
+            title = string_view::make("Import settings")
+            save = false
+            start_dir = self.settings.download_dir.copy()
+            filters.push(ui_native::NativeFileFilter.filter("JSON settings", "*.json"))
+            filters.push(ui_native::NativeFileFilter.filter("All files", "*"))
+        } else {
+            start_name = string::make(".cdm-folder-pick")
+            if(kind == FD_DOWNLOAD_DIR) { start_dir = self.set_dir.copy() }
+            else if(kind == FD_TEMP_DIR) { start_dir = self.set_temp_folder.copy() }
+            else if(kind == FD_MOVE_COMPLETED) { start_dir = self.set_move_completed.copy() }
+        }
+        var r = ui_native::GtkFileDialog.open(title, filters.as_span(), save, null, start_name.to_view())
+        switch(r) {
+            Ok(fd) => {
+                var fd_mut = fd
+                if(start_dir.size() > 0u) {
+                    var _set = fd_mut.set_start_folder(start_dir.to_view())
+                }
+                self.file_dialog = fd_mut
+                self.file_dialog_kind = kind
+            }
+            Err(e) => {
+                self.set_error = string::make("Could not open the file picker.")
+            }
+        }
+        ctx.request_frame()
+        ctx.request_view()
+    }
+
+    public func poll_file_dialog(&mut self, ctx : &mut UiCtx) {
+        if(self.file_dialog_kind == FD_NONE) { return }
+        if(self.file_dialog.is_pending()) {
+            ctx.request_frame()
+            return
+        }
+        var status = self.file_dialog.status()
+        var picked = string()
+        if(status == ui_native::NativeDialogStatus.Accepted) {
+            var p = self.file_dialog.take_path()
+            if(p is Option.Some) {
+                var Some(v) = p else unsafe { unreachable }
+                picked = v
+            }
+        }
+        var kind = self.file_dialog_kind
+        self.file_dialog.close()
+        self.file_dialog_kind = FD_NONE
+        if(picked.size() > 0u) {
+            self.apply_picked_path(kind, picked.to_view(), ctx)
+        } else if(status == ui_native::NativeDialogStatus.Failed) {
+            self.set_error = string::make("The file picker returned no path.")
+            ctx.request_view()
+        }
+    }
+
+    func apply_picked_path(&mut self, kind : u8, picked : string_view, ctx : &mut UiCtx) {
+        if(kind == FD_DOWNLOAD_DIR) { self.set_dir = folder_of_picked(picked) }
+        else if(kind == FD_TEMP_DIR) { self.set_temp_folder = folder_of_picked(picked) }
+        else if(kind == FD_MOVE_COMPLETED) { self.set_move_completed = folder_of_picked(picked) }
+        else if(kind == FD_EXPORT_SETTINGS) {
+            var _ok = self.export_settings_to(picked)
+        } else if(kind == FD_IMPORT_SETTINGS) {
+            var _ok = self.import_settings_from(picked)
+        }
+        ctx.request_view()
+    }
+
+    // File I/O is split out of the dialog handlers so tests can drive a full
+    // export/import round-trip against temp paths without a real GTK dialog.
+    public func export_settings_to(&mut self, file : string_view) : bool {
+        var data = unsafe { settings_json(&*self.dm) }
+        var fs_path = file.to_string()
+        unsafe {
+            var f = fopen(fs_path.data(), "w")
+            if(f == null) {
+                self.set_error = string::make("Could not write the settings file.")
+                return false
+            }
+            var n = fwrite(data.data() as *mut u8, 1, data.size(), f)
+            fclose(f)
+            if(n != data.size()) {
+                self.set_error = string::make("Could not write the whole settings file.")
+                return false
+            }
+        }
+        self.set_error = string()
+        self.set_notice = string::make("Settings exported.")
         return true
-    })
+    }
 
-    // Sort
-    visibleItems.sort((a, b) => {
-        if(sortBy === "newest") return (b.created_at || 0) - (a.created_at || 0)
-        if(sortBy === "oldest") return (a.created_at || 0) - (b.created_at || 0)
-        if(sortBy === "name") {
-            var na = (a.display_name || a.filename || "").toLowerCase()
-            var nb = (b.display_name || b.filename || "").toLowerCase()
-            return na > nb ? 1 : (na < nb ? -1 : 0)
+    public func import_settings_from(&mut self, file : string_view) : bool {
+        var pb = path::PathBuf.from_view(file)
+        var rd = fs::read_to_string(&pb.as_path())
+        if(rd is Result.Err) {
+            self.set_error = string::make("Could not read the settings file.")
+            return false
         }
-        if(sortBy === "size") return (b.total_bytes || 0) - (a.total_bytes || 0)
-        return 0
-    })
-        var totalCount = mainItems.length
-        var activeCount = mainItems.filter((u) => u.state === "Downloading").length
-        var doneCount = mainItems.filter((u) => u.state === "Done").length
-        var pausedCount = mainItems.filter((u) => u.state === "Paused").length
-        var failedCount = mainItems.filter((u) => u.state === "Failed" || u.state === "Cancelled").length
-        var catCount = (c) => mainItems.filter((u) => u.category === c).length
-
-        // Sidebar navigation model (filter + live counts).
-        var sidebarNav = [
-            { filter: "All", label: "All", icon: "cdm-ic-inbox", count: totalCount },
-            { filter: "Active", label: "Active", icon: "cdm-ic-download", count: activeCount },
-            { filter: "Paused", label: "Paused", icon: "cdm-ic-pause", count: pausedCount },
-            { filter: "Done", label: "Done", icon: "cdm-ic-check", count: doneCount },
-            { filter: "Failed", label: "Failed", icon: "cdm-ic-alert", count: failedCount }
-        ]
-        var sidebarCats = [
-            { name: "Documents", label: "Documents", icon: "cdm-ic-file", count: catCount("Documents") },
-            { name: "Programs", label: "Programs", icon: "cdm-ic-terminal", count: catCount("Programs") },
-            { name: "Video", label: "Video", icon: "cdm-ic-film", count: catCount("Video") },
-            { name: "Music", label: "Music", icon: "cdm-ic-music", count: catCount("Music") },
-            { name: "Compressed", label: "Compressed", icon: "cdm-ic-archive", count: catCount("Compressed") }
-        ]
-
-        // --- Shared nested-row renderer (used by playlist + single-YT cards) ---
-        var ytStreamRow = (it, label) => {
-            if(!it) return null
-            var p = parseFloat(it.percent); if(isNaN(p)) p = 0; if(p < 0) p = 0; if(p > 100) p = 100
-            var showProg = it.state === "Downloading" || it.state === "Paused"
-            var failed = it.state === "Failed" || it.state === "Cancelled"
-            var segs = []
-            if(it.segments && it.segments.length > 0) { segs = it.segments }
-            var hasSegs = segs.length > 1
-            return <div class={"cdm-yt-row" + (failed ? " cdm-yt-row-error" : "")}>
-                <div class="cdm-yt-row-head">
-                    <span class="cdm-yt-row-label">{label}</span>
-                    <span class="cdm-yt-row-name" title={it.url}>{it.display_name || it.filename}</span>
-                    <span class={stateClass(it.state)}>{it.state}</span>
-                </div>
-                {showProg ? <div class="cdm-progress"><div class="cdm-progress-fill" style={"width: " + p + "%;"}></div></div> : null}
-                {showProg && hasSegs ? renderSegments(segs) : null}
-                <div class="cdm-item-meta">
-                    <span>{fmtBytes(it.downloaded_bytes)} / {it.total_bytes >= 0 ? fmtBytes(it.total_bytes) : "?"}</span>
-                    <span class="cdm-item-pct">{p.toFixed(1)}%</span>
-                    <span class="cdm-item-speed">{fmtSpeed(it.speed_bytes_per_sec)}</span>
-                    <span class="cdm-item-eta">{it.eta !== "" && showProg ? it.eta : ""}</span>
-                </div>
-            </div>
+        var Ok(text_data) = rd else unsafe { unreachable }
+        if(first_non_space(text_data.to_view()) != '{') {
+            self.set_error = string::make("The settings file is not a JSON object.")
+            return false
         }
-
-        // --- PLAYLIST card: a container whose children render nested inside it ---
-        var renderPlaylistCard = (item) => {
-            var isActive = item.id === ytPlContainerId
-            var videos = isActive ? ytPlVideos : []
-            var sorted = videos.slice().sort((a, b) => (a.index || 0) - (b.index || 0))
-            var itemsDone = isActive ? ytPlItemsDone : (item.total_bytes > 0 ? item.downloaded_bytes : 0)
-            var itemsTotal = isActive ? ytPlItemsTotal : (item.total_bytes > 0 ? item.total_bytes : 0)
-            var plProg = isActive ? ytPlProgress : (itemsTotal > 0 ? (itemsDone * 100 / itemsTotal) : 0)
-            var plDone = item.state === "Done"
-            var plName = item.display_name || item.filename || item.url || "YouTube Playlist"
-            return <div class="cdm-item cdm-yt-playlist" onContextMenu={(e) => { openContextMenu(e, item) }}>
-                <div class="cdm-item-head">
-                    <div class="cdm-item-title">
-                        <span class={ytPlayTile}></span>
-                        <div class="cdm-item-titletext">
-                            <div class="cdm-item-name" title={plName}>{plName}</div>
-                            <div class="cdm-item-meta-line">
-                                {plDone ? <span class="cdm-badge-ok">Complete</span>
-                                    : <span class="cdm-badge-busy">Downloading…</span>}
-                                <span class="cdm-item-cat">Playlist</span>
-                            </div>
-                        </div>
-                    </div>
-                    <span class="cdm-item-pct">{itemsDone}/{itemsTotal}</span>
-                </div>
-                <div class="cdm-progress" style={{ margin: "2px 0" }}>
-                    <div class="cdm-progress-fill" style={"width: " + (plProg || 0) + "%;"}></div>
-                </div>
-                {sorted.map((v) => {
-                    var expanded = ytPlExpanded[v.index]
-                    var vItem = v.video_task_id ? items.find((it) => it.id === v.video_task_id) : null
-                    var aItem = v.audio_task_id ? items.find((it) => it.id === v.audio_task_id) : null
-                    var stateClass2 = v.state === "done" ? "cdm-merge-ok"
-                        : v.state === "failed" ? "cdm-merge-fail"
-                        : v.state === "merging" || v.state === "downloading" ? "cdm-merge-wait"
-                        : "cdm-badge-busy"
-                    return <div class="cdm-yt-pl-video">
-                        <div class="cdm-yt-pl-row" onClick={() => {
-                            var next = Object.assign({}, ytPlExpanded)
-                            next[v.index] = !expanded
-                            ytPlExpanded = next
-                            refresh()
-                        }}>
-                            <span class="cdm-yt-pl-caret">{expanded ? "▾" : "▸"}</span>
-                            <span class="cdm-yt-pl-title" title={v.title}>{v.title}</span>
-                            <span class={stateClass2}>{v.state}</span>
-                            <span class="cdm-item-pct">{(v.progress || 0).toFixed(1)}%</span>
-                        </div>
-                        <div class="cdm-progress" style={{ margin: "2px 0 4px 18px" }}>
-                            <div class="cdm-progress-fill" style={"width: " + (v.progress || 0) + "%;"}></div>
-                        </div>
-                        {expanded ? (
-                            <div class="cdm-yt-pl-detail">
-                                {ytStreamRow(vItem, "Video")}
-                                {ytStreamRow(aItem, "Audio")}
-                                {v.merge_status === "merged" ? (
-                                    <div class="cdm-yt-merge-ok">✓ Merged into: {v.output_path ? v.output_path : "output file"}</div>
-                                ) : v.merge_status === "failed" ? (
-                                    <div class="cdm-yt-merge-fail">✗ Merge failed: {v.merge_error ? v.merge_error : "unknown error"}</div>
-                                ) : v.merge_status === "merging" ? (
-                                    <div class="cdm-yt-merge-wait">⟳ Merging video + audio…</div>
-                                ) : null}
-                                <div class="cdm-item-actions">
-                                    {v.state === "failed" ? (
-                                        <button class="cdm-btn cdm-btn-warn"
-                                            onClick={() => { asyncBridge("yt_download_playlist_retry", JSON.stringify({ index: v.index }), function() { pollYtPlaylist() }) }}>
-                                            <span class="cdm-ic cdm-ic-retry"></span>Retry
-                                        </button>
-                                    ) : null}
-                                    {v.state === "done" ? (
-                                        <button class="cdm-btn"
-                                            onClick={() => { asyncBridge("yt_download_playlist_open", JSON.stringify({ index: v.index })) }}>
-                                            <span class="cdm-ic cdm-ic-external"></span>Open
-                                        </button>
-                                    ) : null}
-                                    {(vItem && (vItem.state === "Downloading" || vItem.state === "Queued")) ? (
-                                        <button class="cdm-btn cdm-btn-danger"
-                                            onClick={() => { post("cancel", vItem.id); if(aItem) post("cancel", aItem.id) }}>
-                                            <span class="cdm-ic cdm-ic-xcircle"></span>Cancel
-                                        </button>
-                                    ) : null}
-                                </div>
-                            </div>
-                        ) : null}
-                    </div>
-                })}
-                <div class="cdm-item-actions">
-                    {item.state === "Downloading" ? (
-                        <button class="cdm-btn cdm-btn-danger" onClick={() => { asyncBridge("yt_cancel", "{}", function() { }) }}><span class="cdm-ic cdm-ic-xcircle"></span>Cancel Playlist</button>
-                    ) : null}
-                    {item.state !== "Downloading" && item.state !== "Queued" ? (
-                        <button class="cdm-btn cdm-btn-danger" onClick={() => {
-                            if(confirm("Remove this playlist from the queue?")) { post("remove", item.id) }
-                        }}><span class="cdm-ic cdm-ic-trash"></span>Remove</button>
-                    ) : null}
-                </div>
-            </div>
+        var imported = CdmSettings()
+        var ok = parse_settings_json(text_data.data() as *u8, text_data.size(), &mut imported)
+        if(!ok) {
+            self.set_error = string::make("Could not parse the settings file.")
+            return false
         }
+        self.settings = imported
+        // Re-populating from the imported settings also refreshes every dialog
+        // field and clears the previous error/notice.
+        self.open_settings()
+        unsafe { apply_settings_to_dm(&mut *self.dm, &self.settings) }
+        self.set_notice = string::make("Settings imported. Review and Save to keep them.")
+        return true
+    }
 
-        // --- SINGLE YOUTUBE VIDEO card: container with nested video+audio ---
-        var renderYtVideoCard = (item) => {
-            var isActive = item.id === ytDlContainerId
-            var vItem = isActive ? (ytDlVideoId ? items.find((it) => it.id === ytDlVideoId) : null) : null
-            var aItem = isActive ? (ytDlAudioId ? items.find((it) => it.id === ytDlAudioId) : null) : null
-            var cardName = isActive && ytDlTitle ? ytDlTitle : (item.display_name || item.filename || "YouTube download")
-            var mergeBadge = (isActive && ytDlMergeStatus !== "") ? (
-                <span class={ytDlMergeStatus === "merged" ? "cdm-merge-ok" : ytDlMergeStatus === "failed" ? "cdm-merge-fail" : "cdm-merge-wait"}>
-                    {ytDlMergeStatus === "merged" ? "✓ Merged" : ytDlMergeStatus === "merging" ? "⟳ Merging..." : ytDlMergeStatus === "waiting" ? "⏳ Waiting..." : ytDlMergeStatus === "failed" ? "✗ Merge failed" : ytDlMergeStatus}
-                </span>
-            ) : null
-            return <div class="cdm-item cdm-yt-combined" onContextMenu={(e) => {
-                var target = vItem || aItem
-                if(target) openContextMenu(e, target)
-            }}>
-                <div class="cdm-item-head">
-                    <div class="cdm-item-title">
-                        <span class={ytPlayTile}></span>
-                        <div class="cdm-item-titletext">
-                            <div class="cdm-item-name" title={cardName}>{cardName}</div>
-                            <div class="cdm-item-meta-line">YouTube</div>
-                        </div>
-                    </div>
-                    {mergeBadge}
-                </div>
-                {ytStreamRow(vItem, "Video")}
-                {ytStreamRow(aItem, "Audio")}
-                {isActive && ytDlMergeStatus === "merged" ? (
-                    <div class="cdm-yt-merge-ok">✓ Merged into: {vItem ? (vItem.display_name || vItem.filename) : "output file"}</div>
-                ) : isActive && ytDlMergeStatus === "failed" ? (
-                    <div class="cdm-yt-merge-fail">✗ Merge failed: {ytDlMergeError !== "" ? ytDlMergeError : "unknown error"}</div>
-                ) : isActive && ytDlMergeStatus === "merging" ? (
-                    <div class="cdm-yt-merge-wait">⟳ Merging video + audio...</div>
-                ) : isActive && ytDlMergeStatus === "waiting" ? (
-                    <div class="cdm-yt-merge-wait">⏳ Waiting for streams to finish before merging...</div>
-                ) : null}
-                <div class="cdm-item-actions">
-                    {(vItem && (vItem.state === "Downloading" || vItem.state === "Queued")) || (aItem && (aItem.state === "Downloading" || aItem.state === "Queued")) ? (
-                        <button class="cdm-btn cdm-btn-danger" onClick={() => { if(vItem) post("cancel", vItem.id); if(aItem) post("cancel", aItem.id) }}><span class="cdm-ic cdm-ic-xcircle"></span>Cancel</button>
-                    ) : null}
-                </div>
-            </div>
+    // Store the five editable category overrides. An empty field means "use
+    // the built-in default", so the key is erased instead of persisted as "".
+    func apply_category_overrides(&mut self) {
+        var dk = string::make("documents")
+        var pk = string::make("programs")
+        var vk = string::make("video")
+        var mk = string::make("music")
+        var ck = string::make("compressed")
+        if(self.set_cat_docs.size() > 0u) { self.settings.category_dirs.insert(dk.copy(), self.set_cat_docs.copy()) }
+        else { var _ = self.settings.category_dirs.erase(&dk) }
+        if(self.set_cat_programs.size() > 0u) { self.settings.category_dirs.insert(pk.copy(), self.set_cat_programs.copy()) }
+        else { var _ = self.settings.category_dirs.erase(&pk) }
+        if(self.set_cat_video.size() > 0u) { self.settings.category_dirs.insert(vk.copy(), self.set_cat_video.copy()) }
+        else { var _ = self.settings.category_dirs.erase(&vk) }
+        if(self.set_cat_music.size() > 0u) { self.settings.category_dirs.insert(mk.copy(), self.set_cat_music.copy()) }
+        else { var _ = self.settings.category_dirs.erase(&mk) }
+        if(self.set_cat_compressed.size() > 0u) { self.settings.category_dirs.insert(ck.copy(), self.set_cat_compressed.copy()) }
+        else { var _ = self.settings.category_dirs.erase(&ck) }
+    }
+
+    public func toggle_theme(&mut self, ctx : &mut UiCtx) {
+        if(self.theme_dark) {
+            self.theme_dark = false
+            ctx.set_theme_mode(ThemeMode.Light)
+            self.settings.theme = string::make("light")
+        } else {
+            self.theme_dark = true
+            ctx.set_theme_mode(ThemeMode.Dark)
+            self.settings.theme = string::make("dark")
         }
+        var _saved = save_settings(&self.settings)
+    }
 
-        // --- NORMAL download row (dense, hover actions) ---
-        var renderNormalCard = (item) => {
-            var pct = parseFloat(item.percent)
-            if(isNaN(pct)) pct = 0
-            if(pct < 0) pct = 0
-            if(pct > 100) pct = 100
-            var showProgress = item.state === "Downloading" || item.state === "Paused"
-            var failed = item.state === "Failed" || item.state === "Cancelled"
-            var running = item.state === "Downloading" || item.state === "Queued"
-            var name = item.display_name || item.filename
-            var segs = []
-            if(item.segments && item.segments.length > 0) { segs = item.segments }
-            var hasSegs = segs.length > 1
-            return <div class={"cdm-row" + (failed ? " cdm-row-error" : "")}
-                onContextMenu={(e) => openContextMenu(e, item)}>
-                <span class={tileClass(item.category)}></span>
-                <div class="cdm-row-body">
-                    <div class="cdm-row-top">
-                        <span class="cdm-row-name" title={item.url}>{name}</span>
-                        <span class={stateClass(item.state)}>{item.state}</span>
-                        <span class="cdm-row-size">{item.total_bytes >= 0 ? fmtBytes(item.total_bytes) : "?"}</span>
-                    </div>
-                    {showProgress ? (
-                        <div class="cdm-progress">
-                            <div class="cdm-progress-fill" style={"width: " + pct + "%;"}></div>
-                        </div>
-                    ) : null}
-                    {showProgress && hasSegs ? renderSegments(segs) : null}
-                    <div class="cdm-row-sub">
-                        <span class="cdm-item-cat">{item.category}</span>
-                        {item.priority > 0 ? <span class="cdm-item-prio">P{item.priority}</span> : null}
-                        {item.speed_limit_kbps > 0 ? <span>&#9203; {item.speed_limit_kbps} KB/s</span> : null}
-                        <span>{fmtBytes(item.downloaded_bytes)}{item.total_bytes >= 0 ? " / " + fmtBytes(item.total_bytes) : ""}</span>
-                        {showProgress ? <span class="cdm-row-speed">{fmtSpeed(item.speed_bytes_per_sec)}</span> : null}
-                        {showProgress && item.eta !== "" ? <span>{item.eta}</span> : null}
-                        <span class="cdm-row-dir" title={item.dir}>{item.dir}</span>
-                        {failed && item.error !== "" ? <span class="cdm-row-err" title={item.error}>{item.error}</span> : null}
-                    </div>
-                </div>
-                <span class="cdm-row-pct">{pct.toFixed(0)}%</span>
-                <div class="cdm-row-end">
-                    <div class="cdm-row-actions">
-                        {running ? (
-                            <button class="cdm-iconbtn" title="Pause" aria-label="Pause" disabled={busy} onClick={() => post("pause", item.id)}><span class="cdm-ic cdm-ic-pause"></span></button>
-                        ) : null}
-                        {(item.state === "Paused" || (item.state === "Failed" && item.error === "interrupted by shutdown") || (item.state === "Cancelled" && item.downloaded_bytes > 0)) ? (
-                            <button class="cdm-iconbtn" title="Resume" aria-label="Resume" disabled={busy} onClick={() => post("resume", item.id)}><span class="cdm-ic cdm-ic-play"></span></button>
-                        ) : null}
-                        {item.state === "Failed" && item.error !== "interrupted by shutdown" ? (
-                            <button class="cdm-iconbtn" title="Retry" aria-label="Retry" disabled={busy} onClick={() => post("retry", item.id)}><span class="cdm-ic cdm-ic-retry"></span></button>
-                        ) : null}
-                        {item.state === "Done" || item.state === "Failed" || item.state === "Cancelled" ? (
-                            <button class="cdm-iconbtn" title="Restart from scratch" aria-label="Restart" disabled={busy} onClick={() => post("restart", item.id)}><span class="cdm-ic cdm-ic-restart"></span></button>
-                        ) : null}
-                        {item.state !== "Downloading" && item.state !== "Queued" ? (
-                            <button class="cdm-iconbtn" title="Change URL" aria-label="Change URL" disabled={busy} onClick={() => { changeUrlItem = item; changeUrlValue = item.url; changeUrlOpen = true }}><span class="cdm-ic cdm-ic-link"></span></button>
-                        ) : null}
-                        {item.state === "Done" || item.state === "Failed" || item.state === "Cancelled" ? (
-                            <button class="cdm-iconbtn" title="Open file" aria-label="Open file" onClick={() => {
-                                asyncBridge("open_file", JSON.stringify({ path: item.dir + "/" + (item.display_name || item.filename) }), function(d) {
-                                    if(d && !d.ok) { showToast(d.error || "Could not open file", "error") }
-                                })
-                            }}><span class="cdm-ic cdm-ic-external"></span></button>
-                        ) : null}
-                        {running ? (
-                            <button class="cdm-iconbtn cdm-iconbtn-danger" title="Cancel" aria-label="Cancel" disabled={busy} onClick={() => post("cancel", item.id)}><span class="cdm-ic cdm-ic-xcircle"></span></button>
-                        ) : null}
-                        {item.state !== "Downloading" && item.state !== "Queued" ? (
-                            <button class="cdm-iconbtn cdm-iconbtn-danger" title="Remove file" aria-label="Remove file" disabled={busy} onClick={() => {
-                                if(confirm("Delete the downloaded file? This cannot be undone.")) { post("remove_file", item.id) }
-                            }}><span class="cdm-ic cdm-ic-trash"></span></button>
-                        ) : null}
-                        {item.state !== "Downloading" && item.state !== "Queued" ? (
-                            <button class="cdm-iconbtn cdm-iconbtn-danger" title="Remove from queue" aria-label="Remove" disabled={busy} onClick={() => {
-                                if(confirm("Remove this download from the queue?")) { post("remove", item.id) }
-                            }}><span class="cdm-ic cdm-ic-trash"></span></button>
-                        ) : null}
-                    </div>
-                </div>
-            </div>
+    // ---- confirmation dialogs ----
+    // Destructive actions (remove, restart, delete file, clear finished) only
+    // open a dialog; `perform_confirm` runs the action once the user accepts.
+    public func open_confirm(&mut self, kind : u8, slot : u32, title : string_view, desc : string_view, ctx : &mut UiCtx) {
+        self.confirm_open = true
+        self.confirm_kind = kind
+        self.confirm_slot = slot
+        self.confirm_title.clear()
+        self.confirm_title.append_view(&title)
+        self.confirm_desc.clear()
+        self.confirm_desc.append_view(&desc)
+        ctx.request_view()
+    }
+
+    public func close_confirm(&mut self, ctx : &mut UiCtx) {
+        self.confirm_open = false
+        self.confirm_kind = CONFIRM_NONE
+        self.confirm_slot = NO_SLOT
+        ctx.request_view()
+    }
+
+    public func perform_confirm(&mut self, ctx : &mut UiCtx) {
+        var kind = self.confirm_kind
+        var slot = self.confirm_slot
+        self.confirm_open = false
+        self.confirm_kind = CONFIRM_NONE
+        self.confirm_slot = NO_SLOT
+        if(kind == CONFIRM_CLEAR_FINISHED) {
+            var n = unsafe { clear_finished(&mut *self.dm) }
+            if(n > 0) { self.show_toast(string_view("Finished downloads cleared"), ToastTone.Info, ctx) }
+            else { self.show_toast(string_view("Nothing to clear"), ToastTone.Info, ctx) }
+        } else {
+            var id = string()
+            if(slot < self.slot_ids.size()) { unsafe { id = self.slot_ids.get_ptr(slot as size_t).copy() } }
+            if(id.size() > 0u) {
+                if(kind == CONFIRM_REMOVE) {
+                    unsafe { remove_task(&mut *self.dm, &id) }
+                    self.show_toast(string_view("Removed from list"), ToastTone.Info, ctx)
+                } else if(kind == CONFIRM_RESTART) {
+                    var ok = unsafe { restart_task(&mut *self.dm, &id) }
+                    if(ok) { self.show_toast(string_view("Restarted"), ToastTone.Info, ctx) } else { self.show_toast(string_view("Cannot restart this item"), ToastTone.Warning, ctx) }
+                } else if(kind == CONFIRM_REMOVE_FILE) {
+                    unsafe { remove_task_file(&mut *self.dm, &id, true) }
+                    self.show_toast(string_view("File deleted"), ToastTone.Info, ctx)
+                }
+            }
         }
+        self.poll()
+        ctx.request_view()
+    }
 
+    // ---- per-item actions ----
+    func do_item_action(&mut self, slot : u32, action : u32, ctx : &mut UiCtx) {
+        var id = string()
+        if(slot < self.slot_ids.size()) {
+            unsafe { id = self.slot_ids.get_ptr(slot as size_t).copy() }
+        }
+        if(id.size() == 0u) { return }
+        var st = -1
+        var path = string()
+        var dir = string()
+        var found = false
+        unsafe {
+            var snap = vector<DownloadItem>()
+            snapshot_into(&mut *self.dm, &mut snap)
+            var i : size_t = 0u
+            while(i < snap.size()) {
+                var s_it = snap.get_ptr(i)
+                if(s_it.id.equals(&id)) {
+                    st = s_it.state
+                    path = s_it.local_path()
+                    dir = s_it.dir.copy()
+                    found = true
+                    break
+                }
+                i = i + 1u
+            }
+        }
+        // The item was removed (or the slot was never live): nothing to do.
+        if(!found) { return }
+        if(action == ACT_MENU) {
+            if(self.menu_slot == slot) { self.menu_slot = NO_SLOT } else { self.menu_slot = slot }
+            ctx.request_view()
+            return
+        }
+        // Any other action closes the overflow menu.
+        self.menu_slot = NO_SLOT
+        if(action == ACT_PAUSE) {
+            unsafe { pause_task(&mut *self.dm, &id) }
+            self.show_toast(string_view("Paused"), ToastTone.Info, ctx)
+        } else if(action == ACT_RESUME) {
+            unsafe { resume_task(&mut *self.dm, &id) }
+            self.show_toast(string_view("Resumed"), ToastTone.Info, ctx)
+        } else if(action == ACT_CANCEL) {
+            unsafe { cancel_task(&mut *self.dm, &id) }
+            self.show_toast(string_view("Cancelled"), ToastTone.Warning, ctx)
+        } else if(action == ACT_RETRY) {
+            var ok = unsafe { retry_task(&mut *self.dm, &id) }
+            if(ok) { self.show_toast(string_view("Retrying"), ToastTone.Info, ctx) } else { self.show_toast(string_view("Cannot retry this item"), ToastTone.Warning, ctx) }
+        } else if(action == ACT_RESTART) {
+            self.open_confirm(CONFIRM_RESTART, slot, string_view("Restart this download?"), string_view("The existing file and partial data are deleted, then the download starts over."), ctx)
+            return
+        } else if(action == ACT_REMOVE) {
+            self.open_confirm(CONFIRM_REMOVE, slot, string_view("Remove from the list?"), string_view("The item leaves the queue. The file on disk is kept."), ctx)
+            return
+        } else if(action == ACT_REMOVE_FILE) {
+            self.open_confirm(CONFIRM_REMOVE_FILE, slot, string_view("Delete the downloaded file?"), string_view("The file and any partial data are deleted from disk and the item is removed. This cannot be undone."), ctx)
+            return
+        } else if(action == ACT_OPEN) {
+            if(st == STATE_DONE) { self.launch(path.to_view()) } else { self.show_toast(string_view("File is not finished yet"), ToastTone.Warning, ctx) }
+        } else if(action == ACT_FOLDER) {
+            self.launch(dir.to_view())
+        } else if(action == ACT_EDIT) {
+            self.open_edit(&id)
+        } else if(action == ACT_CHANGE_URL) {
+            self.open_change(&id)
+        }
+        self.poll()
+        ctx.request_view()
+    }
 
-    return <div class="cdm-shell">
-        <aside class="cdm-side">
-            <div class="cdm-side-brand">
-                <span class="cdm-side-mark"><span class="cdm-ic cdm-ic-download"></span></span>
-                <span class="cdm-side-name">ChemicalDM</span>
-            </div>
-            <div class="cdm-side-scroll">
-                <div class="cdm-side-label">Library</div>
-                {sidebarNav.map((n) => (
-                    <button class={"cdm-side-item" + (filter === n.filter ? " cdm-side-item-on" : "")}
-                        onClick={() => navPick(n.filter)}>
-                        <span class={"cdm-ic " + n.icon}></span>
-                        {n.label}
-                        <span class="cdm-side-count">{n.count}</span>
-                    </button>
-                ))}
-                <div class="cdm-side-label">Categories</div>
-                {sidebarCats.map((c) => (
-                    <button class={"cdm-side-item" + (catFilter === c.name ? " cdm-side-item-on" : "")}
-                        onClick={() => { catFilter = (catFilter === c.name ? "All" : c.name) }}>
-                        <span class={"cdm-ic " + c.icon}></span>
-                        {c.label}
-                        <span class="cdm-side-count">{c.count}</span>
-                    </button>
-                ))}
-            </div>
-            <div class="cdm-side-foot">
-                <button class="cdm-side-item" onClick={() => { ytToolsOpen = true; refreshTools() }}>
-                    <span class="cdm-ic cdm-ic-wrench"></span>Tools
-                </button>
-                <button class="cdm-side-item" onClick={() => { showSettings = true; refreshSettings() }}>
-                    <span class="cdm-ic cdm-ic-sliders"></span>Settings
-                </button>
-            </div>
-        </aside>
-        <div class="cdm-main">
-            <div class="cdm-topbar">
-                <input class="cdm-search-input" type="text" placeholder="Search filename or URL…"
-                    value={searchQuery} onChange={(e) => { searchQuery = e.target.value }} />
-                <select class="cdm-sort-select" value={sortBy} onChange={(e) => { sortBy = e.target.value }}>
-                    <option value="newest">Newest first</option>
-                    <option value="oldest">Oldest first</option>
-                    <option value="name">Name A-Z</option>
-                    <option value="size">Largest first</option>
-                </select>
-                <span class="cdm-topbar-spacer"></span>
-                <button class="cdm-btn" onClick={pasteFromClipboard}><span class="cdm-ic cdm-ic-clipboard"></span>Paste URL</button>
-                <button class="cdm-yt-btn" onClick={openYtDownload}><span class="cdm-ic cdm-ic-play"></span>YouTube</button>
-            </div>
-            <div class="cdm-commandbar">
-                <div class="cdm-url-field">
-                    <span class="cdm-ic cdm-ic-link cdm-command-ic"></span>
-                    <input class="cdm-url-input" type="text" spellcheck="false" autocomplete="off"
-                        placeholder="Paste a download link and press Enter…" value={newUrl}
-                        onChange={(e) => { newUrl = e.target.value }}
-                        onKeyDown={(e) => { if(e.key === "Enter") addDownload() }} />
-                    <button class="cdm-btn" style="border:none;padding:4px 6px;" onClick={() => { addUrl = newUrl; addOpen = true }} disabled={newUrl.trim() === "" || busy}>Options…</button>
-                </div>
-                <button class="cdm-add-btn" onClick={addDownload} disabled={newUrl.trim() === "" || busy}><span class="cdm-ic cdm-ic-plus"></span>Add</button>
-            </div>
-            <div class="cdm-content">
+    func launch(&mut self, target : string_view) {
+        if(target.size() == 0u) { return }
+        var prog = string::make("xdg-open")
+        var arg = target.to_string()
+        var cmd = process::Command.new(std::str::make_string(&prog))
+        var _a = cmd.arg(std::str::make_string(&arg))
+        var _o = cmd.stdout(process::Stdio.Inherit())
+        var _e = cmd.stderr(process::Stdio.Inherit())
+        var _r = cmd.output()
+    }
 
-        {showSettings && settings ? <CdmSettingsDialog settings={settings} reset={resetField} apply={applySettings} bridge={asyncBridge} toast={showToast} refresh={refreshSettings} close={() => { showSettings = false }} /> : null}
+    // ---- command dispatch ----
+    public func handle_command(&mut self, id : u32, ctx : &mut UiCtx) {
+        if(id >= CMD_ITEM_BASE) {
+            var rel = id - CMD_ITEM_BASE
+            var action = rel % ACTION_STRIDE
+            var slot = rel / ACTION_STRIDE
+            self.do_item_action(slot, action, ctx)
+            return
+        }
+        if(id == CMD_ADD_OPEN) { self.open_add(ctx) }
+        else if(id == CMD_ADD_SUBMIT) { self.submit_add(ctx) }
+        else if(id == CMD_ADD_CANCEL) { self.add_open = false; ctx.request_view() }
+        else if(id == CMD_SETTINGS_OPEN) { self.open_settings(); ctx.request_view() }
+        else if(id == CMD_SETTINGS_SAVE) { self.close_file_dialog(); self.submit_settings(ctx) }
+        else if(id == CMD_SETTINGS_CANCEL) { self.close_file_dialog(); self.settings_open = false; ctx.request_view() }
+        else if(id == CMD_BROWSE_DIR) { self.begin_file_pick(FD_DOWNLOAD_DIR, ctx) }
+        else if(id == CMD_BROWSE_TEMP) { self.begin_file_pick(FD_TEMP_DIR, ctx) }
+        else if(id == CMD_BROWSE_MOVE) { self.begin_file_pick(FD_MOVE_COMPLETED, ctx) }
+        else if(id == CMD_SETTINGS_EXPORT) { self.begin_file_pick(FD_EXPORT_SETTINGS, ctx) }
+        else if(id == CMD_SETTINGS_IMPORT) { self.begin_file_pick(FD_IMPORT_SETTINGS, ctx) }
+        else if(id == CMD_THEME_TOGGLE) { self.toggle_theme(ctx) }
+        else if(id == CMD_SEARCH_CLEAR) { self.search = string(); var _c = ctx.set_text(text_input_edit_key(k_search()), string_view("")) }
+        else if(id == CMD_TOAST_CLOSE) { self.toast_open = false }
+        else if(id == CMD_MENU_CLOSE) { self.menu_slot = NO_SLOT; ctx.request_view() }
+        else if(id == CMD_EDIT_SUBMIT) { self.submit_edit(ctx) }
+        else if(id == CMD_EDIT_CANCEL) { self.edit_open = false; ctx.request_view() }
+        else if(id == CMD_CHANGE_SUBMIT) { self.submit_change(ctx) }
+        else if(id == CMD_CHANGE_CANCEL) { self.change_open = false; ctx.request_view() }
+        else if(id == CMD_SET_VERIFY_SSL) { self.set_verify_ssl = !self.set_verify_ssl }
+        else if(id == CMD_SET_YT_AUDIO_ONLY) { self.set_yt_audio_only = !self.set_yt_audio_only }
+        else if(id == CMD_SET_ENABLE_RESUME) { self.set_enable_resume = !self.set_enable_resume }
+        else if(id == CMD_SET_ALLOW_SEGMENTS) { self.set_allow_segments = !self.set_allow_segments }
+        else if(id == CMD_SET_USE_CATEGORIES) { self.set_use_categories = !self.set_use_categories }
+        else if(id == CMD_SET_FORCE_IPV4) { self.set_force_ipv4 = !self.set_force_ipv4 }
+        else if(id == CMD_SET_FORCE_IPV6) { self.set_force_ipv6 = !self.set_force_ipv6 }
+        else if(id == CMD_SET_NOTIFICATIONS) { self.set_notifications = !self.set_notifications }
+        else if(id == CMD_SET_CLIPBOARD) { self.set_clipboard = !self.set_clipboard }
+        else if(id == CMD_SET_SCHEDULER) { self.set_scheduler = !self.set_scheduler }
+        else if(id == CMD_SET_YT_WRITE_SUBS) { self.set_yt_write_subs = !self.set_yt_write_subs }
+        else if(id == CMD_SET_YT_WRITE_AUTO_SUBS) { self.set_yt_write_auto_subs = !self.set_yt_write_auto_subs }
+        else if(id == CMD_SET_YT_EMBED_SUBS) { self.set_yt_embed_subs = !self.set_yt_embed_subs }
+        else if(id == CMD_SET_YT_EMBED_METADATA) { self.set_yt_embed_metadata = !self.set_yt_embed_metadata }
+        else if(id == CMD_SET_YT_EMBED_THUMBNAIL) { self.set_yt_embed_thumbnail = !self.set_yt_embed_thumbnail }
+        else if(id == CMD_SET_YT_WRITE_DESCRIPTION) { self.set_yt_write_description = !self.set_yt_write_description }
+        else if(id == CMD_SET_YT_WRITE_INFO_JSON) { self.set_yt_write_info_json = !self.set_yt_write_info_json }
+        else if(id == CMD_SET_YT_WRITE_COMMENTS) { self.set_yt_write_comments = !self.set_yt_write_comments }
+        else if(id == CMD_SET_YT_RESTRICT_FILENAMES) { self.set_yt_restrict_filenames = !self.set_yt_restrict_filenames }
+        else if(id == CMD_SET_YT_NO_OVERWRITES) { self.set_yt_no_overwrites = !self.set_yt_no_overwrites }
+        else if(id == CMD_SET_YT_GEO_BYPASS) { self.set_yt_geo_bypass = !self.set_yt_geo_bypass }
+        else if(id == CMD_SET_YT_NETRC) { self.set_yt_netrc = !self.set_yt_netrc }
+        else if(id == CMD_SET_YT_REMOVE_SPONSORBLOCK) { self.set_yt_remove_sponsorblock = !self.set_yt_remove_sponsorblock }
+        else if(id == CMD_SET_YT_LEGACY_CONNECT) { self.set_yt_legacy_connect = !self.set_yt_legacy_connect }
+        else if(id == CMD_SET_YT_NO_CHECK_CERTS) { self.set_yt_no_check_certs = !self.set_yt_no_check_certs }
+        else if(id == CMD_SET_AUTO_RENAME) { self.set_auto_rename = !self.set_auto_rename }
+        else if(id == CMD_CLEAR_FINISHED) { self.open_confirm(CONFIRM_CLEAR_FINISHED, NO_SLOT, string_view("Clear finished downloads?"), string_view("Completed, failed and cancelled items are removed from the list. Files already on disk are kept."), ctx) }
+        else if(id == CMD_CONFIRM_OK) { self.perform_confirm(ctx) }
+        else if(id == CMD_CONFIRM_CANCEL) { self.close_confirm(ctx) }
+        else if(id == CMD_SET_THEME_BASE) { self.set_theme = 1u8 }
+        else if(id == CMD_SET_THEME_BASE + 1u32) { self.set_theme = 2u8 }
+        else if(id == CMD_YT_INFO) { self.open_yt(ctx) }
+        else if(id == CMD_TOOLS_INFO) { self.open_tools(ctx) }
+        else if(id == CMD_YT_FETCH) { self.fetch_yt_info(ctx) }
+        else if(id == CMD_YT_CANCEL_INFO) { self.cancel_yt_info(ctx) }
+        else if(id == CMD_YT_CLOSE) { self.close_yt(ctx) }
+        else if(id == CMD_YT_START) { self.start_yt_download(ctx) }
+        else if(id == CMD_YT_DOWNLOAD_CANCEL) { self.cancel_yt_download(ctx) }
+        else if(id == CMD_YT_AUTO_MERGE) { self.yt_auto_merge = !self.yt_auto_merge; ctx.request_view() }
+        else if(id == CMD_YT_DELETE_SEPARATE) { self.yt_delete_separate = !self.yt_delete_separate; ctx.request_view() }
+        else if(id == CMD_YT_SELECT_ALL) { self.select_all_yt_entries(true, ctx) }
+        else if(id == CMD_YT_DESELECT_ALL) { self.select_all_yt_entries(false, ctx) }
+        else if(id == CMD_TOOLS_CLOSE) { self.tools_open = false; ctx.request_view() }
+        else if(id == CMD_TOOLS_INSTALL_YTDLP) { self.install_tool(0, ctx) }
+        else if(id == CMD_TOOLS_INSTALL_FFMPEG) { self.install_tool(1, ctx) }
+        else if(id == CMD_PL_TOGGLE) { self.yt_pl_expanded = !self.yt_pl_expanded; ctx.request_view() }
+        else if(pl_retry_cmd(id)) { self.retry_pl_item((id - CMD_PL_RETRY_BASE) as int, ctx) }
+        else if(pl_open_cmd(id)) { self.open_pl_item((id - CMD_PL_OPEN_BASE) as int, ctx) }
+        else if(yt_entry_cmd(id)) { self.toggle_yt_entry((id - CMD_YT_ENTRY_BASE) as int, ctx) }
+        else if(yt_video_cmd(id)) { self.yt_selected_video = (id - CMD_YT_VIDEO_BASE) as int - 1; ctx.request_view() }
+        else if(yt_audio_cmd(id)) { self.yt_selected_audio = (id - CMD_YT_AUDIO_BASE) as int - 1; ctx.request_view() }
+        else if(id >= CMD_YT_MODE_BASE && id < CMD_YT_MODE_BASE + 3u32) { self.yt_format_mode = (id - CMD_YT_MODE_BASE) as u8; ctx.request_view() }
+        else if(id >= CMD_YT_MINQ_BASE && id < CMD_YT_MINQ_BASE + 7u32) { self.yt_min_quality = yt_quality_at((id - CMD_YT_MINQ_BASE) as int); ctx.request_view() }
+        else if(id >= CMD_YT_MAXQ_BASE && id < CMD_YT_MAXQ_BASE + 7u32) { self.yt_max_quality = yt_quality_at((id - CMD_YT_MAXQ_BASE) as int); ctx.request_view() }
+        else if(id >= CMD_YT_RETRIES_BASE && id < CMD_YT_RETRIES_BASE + 5u32) { self.yt_max_retries = yt_retries_at((id - CMD_YT_RETRIES_BASE) as int); ctx.request_view() }
+        else if(id == CMD_AUTO_RESUME) { self.set_auto_resume = !self.set_auto_resume }
+        else if(id >= CMD_ADD_CAT_BASE && id < CMD_ADD_CAT_BASE + 6u32) { self.add_category = (id - CMD_ADD_CAT_BASE) as u8 }
+        else if(id >= CMD_EDIT_CAT_BASE && id < CMD_EDIT_CAT_BASE + 6u32) { self.edit_category = (id - CMD_EDIT_CAT_BASE) as u8 }
+        else if(id >= CMD_DUPLICATE_BASE && id < CMD_DUPLICATE_BASE + 3u32) { self.set_duplicate = (id - CMD_DUPLICATE_BASE) as u8 }
+        else if(id >= CMD_SORT_BASE && id < CMD_SORT_BASE + 3u32) { self.sort_mode = (id - CMD_SORT_BASE) as u8 }
+        else if(id >= CMD_FILTER_BASE && id < CMD_FILTER_BASE + 5u32) { self.filter = (id - CMD_FILTER_BASE) as u8 }
+        else if(id >= CMD_CAT_BASE && id < CMD_CAT_BASE + 7u32) { self.category_filter = (id - CMD_CAT_BASE) as int - 1 }
+    }
 
-        {addOpen ? (
-            <div class="cdm-dialog-overlay" onClick={() => { addOpen = false }}>
-                <div class="cdm-dialog" onClick={(e) => { e.stopPropagation() }}>
-                    <div class="cdm-dialog-header">
-                        <div class="cdm-dialog-title"><span class="cdm-ic cdm-ic-plus"></span> Add Download</div>
-                        <button class="cdm-dialog-close" onClick={() => { addOpen = false }}>&#10005;</button>
-                    </div>
-                    <div class="cdm-dialog-body">
-                        <label>URL
-                            <input type="text" value={addUrl} onChange={(e) => { addUrl = e.target.value }} />
-                        </label>
-                        <label>Save to folder (blank = default / category)
-                            <input type="text" placeholder={settings ? settings.download_dir : "/tmp"} value={addDir}
-                                onChange={(e) => { addDir = e.target.value }} />
-                        </label>
-                        <label>File name (blank = auto-detect)
-                            <input type="text" value={addName} onChange={(e) => { addName = e.target.value }} />
-                        </label>
-                        <label>Category
-                            <select value={addCategory} onChange={(e) => { addCategory = e.target.value }}>
-                                <option value="Other">Other</option>
-                                <option value="Documents">Documents</option>
-                                <option value="Programs">Programs</option>
-                                <option value="Video">Video</option>
-                                <option value="Music">Music</option>
-                                <option value="Compressed">Compressed</option>
-                            </select>
-                        </label>
-                        <label>Priority (0 = highest)
-                            <input type="number" min="0" value={addPriority} onChange={(e) => { addPriority = e.target.value }} />
-                        </label>
-                        <label>Per-task speed limit (KB/s, 0 = unlimited)
-                            <input type="number" min="0" value={addSpeedLimit} onChange={(e) => { addSpeedLimit = e.target.value }} />
-                        </label>
-                    </div>
-                    <div class="cdm-dialog-footer">
-                        <button class="cdm-btn" onClick={() => { addOpen = false }}>Cancel</button>
-                        <button class="cdm-add-btn" onClick={addDownload}>Start Download</button>
-                    </div>
-                </div>
-            </div>
-        ) : null}
-
-        {changeUrlOpen && changeUrlItem ? (
-            <div class="cdm-dialog-overlay" onClick={() => { changeUrlOpen = false }}>
-                <div class="cdm-dialog" onClick={(e) => { e.stopPropagation() }}>
-                    <div class="cdm-dialog-header">
-                        <div class="cdm-dialog-title"><span class="cdm-ic cdm-ic-link"></span> Change URL</div>
-                        <button class="cdm-dialog-close" onClick={() => { changeUrlOpen = false }}>&#10005;</button>
-                    </div>
-                    <div class="cdm-dialog-body">
-                        <p class="cdm-dialog-info">Current file: {changeUrlItem.display_name || changeUrlItem.filename}</p>
-                        <p class="cdm-dialog-info">Downloaded: {changeUrlItem.downloaded_bytes} bytes</p>
-                        <label>New URL
-                            <input type="text" value={changeUrlValue}
-                                onChange={(e) => { changeUrlValue = e.target.value }}
-                                placeholder="Paste the new download URL" />
-                        </label>
-                    </div>
-                    <div class="cdm-dialog-footer">
-                        <button class="cdm-btn" onClick={() => { changeUrlOpen = false }}>Cancel</button>
-                        <button class="cdm-add-btn" onClick={() => {
-                            if(changeUrlValue.trim() !== "" && changeUrlItem) {
-                                call("change_url", { id: changeUrlItem.id, url: changeUrlValue.trim() })
-                                changeUrlOpen = false; changeUrlItem = null; changeUrlValue = ""
-                            }
-                        }}>Apply & Resume</button>
-                    </div>
-                </div>
-            </div>
-        ) : null}
-
-        {ytOpen ? (
-            <div class="cdm-dialog-overlay" onClick={() => { if(!ytLoading && !ytDownloading) ytOpen = false }}>
-                <div class="cdm-dialog" style="max-width:560px;" onClick={(e) => { e.stopPropagation() }}>
-                    <div class="cdm-dialog-header">
-                        <div class="cdm-dialog-title"><span class="cdm-ic cdm-ic-play"></span> YouTube Download</div>
-                        <button class="cdm-dialog-close" onClick={() => { ytOpen = false }}>&#10005;</button>
-                    </div>
-                    <div class="cdm-dialog-body">
-                        {(!ytTools || !ytTools.yt_dlp || ytTools.yt_dlp.status !== "installed") ? (
-                            <div class="cdm-yt-tool-status">
-                                <div class="cdm-yt-tool-dot cdm-yt-tool-dot-miss"></div>
-                                <span class="cdm-yt-tool-name">yt-dlp not installed</span>
-                                <button class="cdm-btn cdm-btn-accent cdm-yt-tool-install" onClick={() => { ytToolsOpen = true; ytOpen = false }}>Setup Tools</button>
-                            </div>
-                        ) : null}
-
-                        <label>YouTube URL
-                            <input type="text" value={ytUrl}
-                                onChange={(e) => { ytUrl = e.target.value; ytInfo = null; ytError = "" }}
-                                placeholder="https://youtube.com/watch?v=..."
-                                disabled={ytLoading || ytDownloading}
-                                onKeyDown={(e) => { if(e.key === "Enter" && !ytLoading) fetchYtInfo() }} />
-                        </label>
-
-                        {ytLoading ? (
-                            <div style="display:flex;align-items:center;gap:8px;">
-                                <span class="cdm-yt-spinner"></span>
-                                <span style="font-size:13px;color:hsl(var(--muted-foreground));">Fetching video info...</span>
-                                <button class="cdm-btn cdm-btn-danger" style="font-size:11px;padding:2px 8px;" onClick={() => cancelYtInfo()}>Cancel</button>
-                            </div>
-                        ) : null}
-
-                        {ytError ? (
-                            <div class="cdm-alert" style="font-size:13px;"><span class="cdm-ic cdm-ic-alert"></span>{ytError}</div>
-                        ) : null}
-
-                        {!ytLoading && !ytInfo && ytUrl.trim() !== "" ? (
-                            <button class="cdm-add-btn" onClick={fetchYtInfo} style="align-self:flex-start;"><span class="cdm-ic cdm-ic-search"></span>Fetch Info</button>
-                        ) : null}
-
-                        {ytInfo ? (
-                            <div class="cdm-yt-info-card">
-                                <div class="cdm-yt-title">{ytInfo.title || "Unknown"}</div>
-                                <div class="cdm-yt-meta">
-                                    {ytInfo.duration_str ? <span>Duration: {ytInfo.duration_str}</span> : null}
-                                    {ytInfo.is_playlist ? <span>{ytInfo.entries ? ytInfo.entries.length : 0} videos</span> : null}
-                                </div>
-
-                                {ytInfo.is_playlist && ytPlaylistEntries.length > 0 ? (
-                                    <div>
-                                        <div style="display:flex;gap:8px;margin-bottom:8px;">
-                                            <button class="cdm-btn" onClick={selectAllPlaylist} style="font-size:12px;">Select All</button>
-                                            <button class="cdm-btn" onClick={deselectAllPlaylist} style="font-size:12px;">Deselect All</button>
-                                            <span style="font-size:12px;color:hsl(var(--muted-foreground));align-self:center;">{ytPlaylistSelected.length} / {ytPlaylistEntries.length} selected</span>
-                                        </div>
-                                        <div class="cdm-yt-formats" style="max-height:160px;">
-                                            {ytPlaylistEntries.map((entry, i) => (
-                                                <div class="cdm-yt-playlist-item" onClick={() => togglePlaylistEntry(i)} style={{ cursor: "pointer", background: ytPlaylistSelected.indexOf(i) !== -1 ? "hsl(var(--primary) / 0.08)" : "" }}>
-                                                    <input type="checkbox" checked={ytPlaylistSelected.indexOf(i) !== -1} readOnly style={{ accentColor: "hsl(var(--destructive))" }} />
-                                                    <span class="cdm-yt-playlist-idx">{entry.index || (i+1)}</span>
-                                                    <span class="cdm-yt-playlist-title">{entry.title || "Unknown"}</span>
-                                                    <span class="cdm-yt-playlist-dur">{entry.duration_str || ""}</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                        <div style="margin-top:8px;">
-                                            <label style={{ fontSize: "12px", color: "hsl(var(--muted-foreground))" }}>Min Quality</label>
-                                            <div class="cdm-yt-quality-select">
-                                                {[0, 360, 480, 720, 1080, 1440, 2160].map((q) => (
-                                                    <button class={"cdm-yt-quality-chip" + (ytMinQuality === q ? " cdm-yt-quality-chip-on" : "")}
-                                                        onClick={() => { ytMinQuality = q }}>{q === 0 ? "Any" : q + "p"}</button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    </div>
-                                ) : null}
-
-                                {!ytInfo.is_playlist && ytInfo.formats && ytInfo.formats.length > 0 ? (
-                                    <div>
-                                        <div style="display:flex;gap:6px;margin-bottom:8px;">
-                                            <button class={"cdm-yt-quality-chip" + (ytFormatMode == "merged" ? " cdm-yt-quality-chip-on" : "")}
-                                                onClick={() => { ytFormatMode = "merged" }}>Video + Audio</button>
-                                            <button class={"cdm-yt-quality-chip" + (ytFormatMode == "video_only" ? " cdm-yt-quality-chip-on" : "")}
-                                                onClick={() => { ytFormatMode = "video_only" }}>Video Only</button>
-                                            <button class={"cdm-yt-quality-chip" + (ytFormatMode == "audio_only" ? " cdm-yt-quality-chip-on" : "")}
-                                                onClick={() => { ytFormatMode = "audio_only" }}>Audio Only</button>
-                                        </div>
-                                        <label style={{ fontSize: "12px", color: "hsl(var(--muted-foreground))", marginBottom: "4px", display: "block" }}>Quality</label>
-                                        <div class="cdm-yt-formats">
-                                            <div class={"cdm-yt-format-item" + (ytSelectedFormat === "best" ? " cdm-yt-format-item-selected" : "")}
-                                                onClick={() => { ytSelectedFormat = "best" }}>
-                                                <span class="cdm-yt-format-label">Best quality (auto)</span>
-                                                <span class="cdm-yt-format-size">mp4</span>
-                                            </div>
-                                            {ytInfo.formats.map((fmt) => (
-                                                fmt.vcodec && fmt.vcodec !== "none"
-                                                    && (!fmt.protocol || (fmt.protocol.indexOf("m3u8") < 0 && fmt.protocol.indexOf("hls") < 0)) ? (
-                                                    <div class={"cdm-yt-format-item" + (ytSelectedFormat === fmt.format_id ? " cdm-yt-format-item-selected" : "")}
-                                                        onClick={() => { ytSelectedFormat = fmt.format_id }}>
-                                                        <span class="cdm-yt-format-label">{fmtVideoLabel(fmt)}</span>
-                                                        <span class="cdm-yt-format-size">{fmtVideoSize(fmt)}</span>
-                                                    </div>
-                                                ) : null
-                                            ))}
-                                        </div>
-                                        <div style="margin-top:8px;">
-                                            <label style={{ fontSize: "12px", color: "hsl(var(--muted-foreground))" }}>Min Quality</label>
-                                            <div class="cdm-yt-quality-select">
-                                                {[0, 360, 480, 720, 1080, 1440, 2160].map((q) => (
-                                                    <button class={"cdm-yt-quality-chip" + (ytMinQuality === q ? " cdm-yt-quality-chip-on" : "")}
-                                                        onClick={() => { ytMinQuality = q }}>{q === 0 ? "Any" : q + "p"}</button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                        <div style="margin-top:4px;">
-                                            <label style={{ fontSize: "12px", color: "hsl(var(--muted-foreground))" }}>Max Quality</label>
-                                            <div class="cdm-yt-quality-select">
-                                                {[0, 360, 480, 720, 1080, 1440, 2160].map((q) => (
-                                                    <button class={"cdm-yt-quality-chip" + (ytMaxQuality === q ? " cdm-yt-quality-chip-on" : "")}
-                                                        onClick={() => { ytMaxQuality = q }}>{q === 0 ? "Any" : q + "p"}</button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    </div>
-                                ) : null}
-
-                                <div class="cdm-yt-toggle" style="margin-top:10px;">
-                                    <Switch checked={ytAutoMerge} size="sm" onChange={(e) => { ytAutoMerge = e.target.checked }}>Auto-merge video + audio</Switch>
-                                </div>
-                                <div class="cdm-yt-toggle">
-                                    <Switch checked={ytDeleteSeparate} size="sm" onChange={(e) => { ytDeleteSeparate = e.target.checked }}>Delete separate files after merge</Switch>
-                                </div>
-                                {ytInfo && ytInfo.is_playlist ? (
-                                    <div style="margin-top:8px;">
-                                        <label style={{ fontSize: "12px", color: "hsl(var(--muted-foreground))" }}>Retries per video (on link/merge failure)</label>
-                                        <div class="cdm-yt-quality-select">
-                                            {[1, 2, 3, 5, 10].map((n) => (
-                                                <button class={"cdm-yt-quality-chip" + (ytPlMaxRetries === n ? " cdm-yt-quality-chip-on" : "")}
-                                                    onClick={() => { ytPlMaxRetries = n }}>{n}</button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                ) : null}
-                            </div>
-                        ) : null}
-                    </div>
-                    {ytDownloading ? (
-                        <div class="cdm-yt-dl-progress">
-                            <div class="cdm-progress" style="height:10px;margin-bottom:8px;">
-                                <div class="cdm-progress-fill" style={"width: " + ytDlProgress + "%;"}></div>
-                            </div>
-                            <div class="cdm-yt-dl-meta">
-                                <span class="cdm-yt-dl-pct">{ytDlProgress.toFixed(1)}%</span>
-                                <span class="cdm-yt-dl-speed">{ytDlSpeed}</span>
-                                <span class="cdm-yt-dl-eta">{ytDlEta}</span>
-                            </div>
-                        </div>
-                    ) : null}
-                    <div class="cdm-dialog-footer">
-                        <button class="cdm-btn" onClick={() => { ytOpen = false }}>Close</button>
-                        {ytDownloading ? (
-                            <button class="cdm-btn cdm-btn-danger" onClick={cancelYtDownload}>Cancel Download</button>
-                        ) : null}
-                        {ytInfo && !ytDownloading ? (
-                            <button class="cdm-yt-btn" onClick={startYtDownload}><span class="cdm-ic cdm-ic-download"></span>Download</button>
-                        ) : null}
-                    </div>
-                </div>
-            </div>
-        ) : null}
-
-        {ytToolsOpen ? (
-            <div class="cdm-dialog-overlay" onClick={() => { ytToolsOpen = false }}>
-                <div class="cdm-dialog" style="max-width:480px;" onClick={(e) => { e.stopPropagation() }}>
-                    <div class="cdm-dialog-header">
-                        <div class="cdm-dialog-title"><span class="cdm-ic cdm-ic-wrench"></span> Setup Tools</div>
-                        <button class="cdm-dialog-close" onClick={() => { ytToolsOpen = false }}>&#10005;</button>
-                    </div>
-                    <div class="cdm-dialog-body">
-                        <p style={{ fontSize: "13px", color: "hsl(var(--muted-foreground))", margin: 0 }}>Required for YouTube/video downloads</p>
-
-                        <div class="cdm-yt-tool-status">
-                            <div class={"cdm-yt-tool-dot " + (ytTools && ytTools.yt_dlp && ytTools.yt_dlp.status === "installed" ? "cdm-yt-tool-dot-ok" : "cdm-yt-tool-dot-miss")}></div>
-                            <div style="flex:1;">
-                                <div class="cdm-yt-tool-name">yt-dlp</div>
-                                <div class="cdm-yt-tool-ver">{ytTools && ytTools.yt_dlp ? ((ytTools.yt_dlp.version || ytTools.yt_dlp.status || "not installed") + (ytTools.yt_dlp.path ? (" @ " + ytTools.yt_dlp.path) : "")) : "checking..."}</div>
-                                {ytInstallingTool === "yt-dlp" ? (
-                                    <div style="margin-top:6px;">
-                                        <div class="cdm-progress" style="height:6px;">
-                                            <div class="cdm-progress-fill" style={{ width: (ytInstallProgress || 0) + "%" }}></div>
-                                        </div>
-                                        <div style={{ fontSize: "11px", color: "hsl(var(--muted-foreground))", marginTop: "2px" }}>
-                                            {ytTools && ytTools.yt_dlp && ytTools.yt_dlp.speed ? ytTools.yt_dlp.speed : "Starting download..."}
-                                            {ytInstallProgress > 0 ? " — " + ytInstallProgress.toFixed(1) + "%" : ""}
-                                        </div>
-                                    </div>
-                                ) : null}
-                                {ytTools && ytTools.yt_dlp && ytTools.yt_dlp.error ? (
-                                    <div style={{ fontSize: "11px", color: "hsl(var(--destructive))", marginTop: "2px" }}>{ytTools.yt_dlp.error}</div>
-                                ) : null}
-                            </div>
-                            <button class="cdm-btn cdm-yt-tool-install" disabled={ytInstallingTool === "yt-dlp"}
-                                onClick={() => installTool("yt-dlp")}>
-                                {ytInstallingTool === "yt-dlp" ? <span class="cdm-yt-spinner"></span> : null}
-                                {ytTools && ytTools.yt_dlp && ytTools.yt_dlp.status === "installed" ? "Update" : "Install"}
-                            </button>
-                        </div>
-
-                        <div class="cdm-yt-tool-status">
-                            <div class={"cdm-yt-tool-dot " + (ytTools && ytTools.ffmpeg && ytTools.ffmpeg.status === "installed" ? "cdm-yt-tool-dot-ok" : "cdm-yt-tool-dot-miss")}></div>
-                            <div style="flex:1;">
-                                <div class="cdm-yt-tool-name">ffmpeg</div>
-                                <div class="cdm-yt-tool-ver">{ytTools && ytTools.ffmpeg ? ((ytTools.ffmpeg.version || ytTools.ffmpeg.status || "not installed") + (ytTools.ffmpeg.path ? (" @ " + ytTools.ffmpeg.path) : "")) : "checking..."}</div>
-                                {ytInstallingTool === "ffmpeg" ? (
-                                    <div style={{ marginTop: "6px" }}>
-                                        <div class="cdm-progress" style={{ height: "6px" }}>
-                                            <div class="cdm-progress-fill" style={{ width: (ytInstallProgress || 0) + "%" }}></div>
-                                        </div>
-                                        <div style={{ fontSize: "11px", color: "hsl(var(--muted-foreground))", marginTop: "2px" }}>
-                                            {ytTools && ytTools.ffmpeg && ytTools.ffmpeg.speed ? ytTools.ffmpeg.speed : "Starting download..."}
-                                            {ytInstallProgress > 0 ? " \u2014 " + ytInstallProgress.toFixed(1) + "%" : ""}
-                                        </div>
-                                    </div>
-                                ) : null}
-                                {ytTools && ytTools.ffmpeg && ytTools.ffmpeg.error ? (
-                                    <div style={{ fontSize: "11px", color: "hsl(var(--destructive))", marginTop: "2px" }}>{ytTools.ffmpeg.error}</div>
-                                ) : null}
-                            </div>
-                            <button class="cdm-btn cdm-yt-tool-install" disabled={ytInstallingTool === "ffmpeg"}
-                                onClick={() => installTool("ffmpeg")}>
-                                {ytInstallingTool === "ffmpeg" ? <span class="cdm-yt-spinner"></span> : null}
-                                {ytTools && ytTools.ffmpeg && ytTools.ffmpeg.status === "installed" ? "Update" : "Install"}
-                            </button>
-                        </div>
-
-                        <p style={{ fontSize: "12px", color: "hsl(var(--muted-foreground))", margin: 0 }}>
-                            yt-dlp downloads videos. ffmpeg merges separate video+audio streams.
-                            Both are required for full YouTube support.
-                        </p>
-                    </div>
-                    <div class="cdm-dialog-footer">
-                        <button class="cdm-add-btn" onClick={() => { ytToolsOpen = false }}>Done</button>
-                    </div>
-                </div>
-            </div>
-        ) : null}
-
-        {toastVisible ? (
-            <div class="cdm-toast-container">
-                <div class={"cdm-yt-toast cdm-yt-toast-" + toastType} onClick={() => { toastVisible = false }}>
-                    {toastMsg}
-                </div>
-            </div>
-        ) : null}
-
-        {ctxOpen && ctxItem ? (
-            <div class="cdm-ctx-menu" style={"left:" + ctxX + "px;top:" + ctxY + "px;"} onClick={(e) => { e.stopPropagation() }}>
-                {(ctxItem.state === "Done" || ctxItem.state === "Failed" || ctxItem.state === "Cancelled") ? (
-                    <div class="cdm-ctx-item" onClick={() => ctxAction("open_file")}><span class="cdm-ic cdm-ic-external"></span>Open</div>
-                ) : null}
-                <div class="cdm-ctx-item" onClick={() => ctxAction("show_in_folder")}><span class="cdm-ic cdm-ic-folder"></span>Show in Folder</div>
-                <div class="cdm-ctx-sep"></div>
-                {ctxItem.state === "Downloading" || ctxItem.state === "Queued" ? (
-                    <div class="cdm-ctx-item" onClick={() => ctxAction("pause")}><span class="cdm-ic cdm-ic-pause"></span>Pause</div>
-                ) : null}
-                {ctxItem.state === "Paused" ? (
-                    <div class="cdm-ctx-item" onClick={() => ctxAction("resume")}><span class="cdm-ic cdm-ic-play"></span>Resume</div>
-                ) : null}
-                {ctxItem.state === "Cancelled" && ctxItem.downloaded_bytes > 0 ? (
-                    <div class="cdm-ctx-item" onClick={() => ctxAction("resume")}><span class="cdm-ic cdm-ic-play"></span>Resume</div>
-                ) : null}
-                {ctxItem.state === "Failed" && ctxItem.error === "interrupted by shutdown" ? (
-                    <div class="cdm-ctx-item" onClick={() => ctxAction("resume")}><span class="cdm-ic cdm-ic-play"></span>Resume</div>
-                ) : null}
-                {ctxItem.state === "Failed" && ctxItem.error !== "interrupted by shutdown" ? (
-                    <div class="cdm-ctx-item" onClick={() => ctxAction("retry")}><span class="cdm-ic cdm-ic-retry"></span>Retry</div>
-                ) : null}
-                {ctxItem.state === "Done" || ctxItem.state === "Failed" || ctxItem.state === "Cancelled" ? (
-                    <div class="cdm-ctx-item" onClick={() => ctxAction("restart")}><span class="cdm-ic cdm-ic-restart"></span>Restart</div>
-                ) : null}
-                {ctxItem.state === "Downloading" || ctxItem.state === "Queued" ? (
-                    <div class="cdm-ctx-item cdm-ctx-danger" onClick={() => ctxAction("cancel")}><span class="cdm-ic cdm-ic-xcircle"></span>Cancel</div>
-                ) : null}
-                <div class="cdm-ctx-sep"></div>
-                <div class="cdm-ctx-item cdm-ctx-danger" onClick={() => {
-                    if(confirm("Remove this download from the queue?")) { ctxAction("remove") }
-                    else { ctxOpen = false }
-                }}><span class="cdm-ic cdm-ic-trash"></span>Remove</div>
-                {ctxItem.state !== "Downloading" && ctxItem.state !== "Queued" ? (
-                    <div class="cdm-ctx-item" onClick={() => {
-                        ctxOpen = false
-                        changeUrlItem = ctxItem; changeUrlValue = ctxItem.url; changeUrlOpen = true
-                    }}><span class="cdm-ic cdm-ic-link"></span>Change URL</div>
-                ) : null}
-            </div>
-        ) : null}
-
-        {alert !== "" ? <div class="cdm-alert" onClick={() => { alert = "" }}><span class="cdm-ic cdm-ic-alert"></span>{alert}</div> : null}
-
-        {loading ? <div class="cdm-list">
-            {[1, 2, 3].map((i) => (
-                <div class="cdm-skeleton-card" key={i}>
-                    <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
-                        <div class="cdm-skeleton" style={{ width: "40px", height: "40px", borderRadius: "12px", flexShrink: "0" }}></div>
-                        <div class="cdm-skeleton cdm-skeleton-line cdm-skeleton-line-long" style={{ height: "14px", flex: "1" }}></div>
-                        <div class="cdm-skeleton cdm-skeleton-line cdm-skeleton-line-short" style={{ height: "20px", width: "72px", borderRadius: "999px", flexShrink: "0" }}></div>
-                    </div>
-                    <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
-                        <div style={{ width: "40px", flexShrink: "0" }}></div>
-                        <div class="cdm-skeleton cdm-skeleton-line cdm-skeleton-line-med" style={{ height: "10px", flex: "1" }}></div>
-                        <div class="cdm-skeleton cdm-skeleton-line cdm-skeleton-line-short" style={{ height: "20px", width: "72px", borderRadius: "999px" }}></div>
-                    </div>
-                    <div class="cdm-skeleton cdm-skeleton-bar"></div>
-                    <div class="cdm-skeleton-meta">
-                        <div class="cdm-skeleton cdm-skeleton-line" style={{ width: "80px" }}></div>
-                        <div class="cdm-skeleton cdm-skeleton-line" style={{ width: "50px" }}></div>
-                        <div class="cdm-skeleton cdm-skeleton-line" style={{ width: "60px" }}></div>
-                    </div>
-                </div>
-            ))}
-        </div> : null}
-
-        {!loading && visibleItems.length === 0 && !ytDownloading ? (
-            <div class="cdm-empty">
-                <div class="cdm-empty-tile"><span class="cdm-ic cdm-ic-inbox"></span></div>
-                <p class="cdm-empty-title">{mainItems.length === 0 ? "Nothing downloading yet" : "No downloads match this filter"}</p>
-                <p>Paste a link above, or grab one straight from your clipboard.</p>
-                {mainItems.length === 0 ? (
-                    <button class="cdm-empty-cta" onClick={pasteFromClipboard}><span class="cdm-ic cdm-ic-clipboard"></span>Paste URL from Clipboard</button>
-                ) : null}
-            </div>
-        ) : null}
-
-
-        <div class="cdm-list">
-            {visibleItems.map((item) => {
-                if(item.card_type === CARD_PLAYLIST) { return renderPlaylistCard(item) }
-                if(item.card_type === CARD_YT_SINGLE) { return renderYtVideoCard(item) }
-                return renderNormalCard(item)
-            })}
-        </div>
-            </div>
-        </div>
-        {<ErrorOverlay />}
-    </div>
+    public func on_focus(&mut self, k : Key, ctx : &mut UiCtx) {
+        if(k.equals_key(k_add_url())) { self.focus_edit(ctx, k, self.add_url.to_view()) }
+        else if(k.equals_key(k_add_dir())) { self.focus_edit(ctx, k, self.add_dir.to_view()) }
+        else if(k.equals_key(k_add_name())) { self.focus_edit(ctx, k, self.add_filename.to_view()) }
+        else if(k.equals_key(k_add_priority())) { self.focus_edit(ctx, k, self.add_priority.to_view()) }
+        else if(k.equals_key(k_add_segments())) { self.focus_edit(ctx, k, self.add_segments.to_view()) }
+        else if(k.equals_key(k_add_speed())) { self.focus_edit(ctx, k, self.add_speed.to_view()) }
+        else if(k.equals_key(k_set_dir())) { self.focus_edit(ctx, k, self.set_dir.to_view()) }
+        else if(k.equals_key(k_set_concurrent())) { self.focus_edit(ctx, k, self.set_concurrent.to_view()) }
+        else if(k.equals_key(k_set_segments())) { self.focus_edit(ctx, k, self.set_segments.to_view()) }
+        else if(k.equals_key(k_set_speed())) { self.focus_edit(ctx, k, self.set_speed.to_view()) }
+        else if(k.equals_key(k_set_retries())) { self.focus_edit(ctx, k, self.set_retries.to_view()) }
+        else if(k.equals_key(k_set_retry_delay())) { self.focus_edit(ctx, k, self.set_retry_delay.to_view()) }
+        else if(k.equals_key(k_edit_dir())) { self.focus_edit(ctx, k, self.edit_dir.to_view()) }
+        else if(k.equals_key(k_edit_name())) { self.focus_edit(ctx, k, self.edit_filename.to_view()) }
+        else if(k.equals_key(k_edit_priority())) { self.focus_edit(ctx, k, self.edit_priority.to_view()) }
+        else if(k.equals_key(k_edit_segments())) { self.focus_edit(ctx, k, self.edit_segments.to_view()) }
+        else if(k.equals_key(k_edit_speed())) { self.focus_edit(ctx, k, self.edit_speed.to_view()) }
+        else if(k.equals_key(k_change_url())) { self.focus_edit(ctx, k, self.change_url_value.to_view()) }
+        else if(k.equals_key(k_set_cat_docs())) { self.focus_edit(ctx, k, self.set_cat_docs.to_view()) }
+        else if(k.equals_key(k_set_cat_programs())) { self.focus_edit(ctx, k, self.set_cat_programs.to_view()) }
+        else if(k.equals_key(k_set_cat_video())) { self.focus_edit(ctx, k, self.set_cat_video.to_view()) }
+        else if(k.equals_key(k_set_cat_music())) { self.focus_edit(ctx, k, self.set_cat_music.to_view()) }
+        else if(k.equals_key(k_set_cat_compressed())) { self.focus_edit(ctx, k, self.set_cat_compressed.to_view()) }
+        else if(k.equals_key(k_set_user_agent())) { self.focus_edit(ctx, k, self.set_user_agent.to_view()) }
+        else if(k.equals_key(k_set_cookie_file())) { self.focus_edit(ctx, k, self.set_cookie_file.to_view()) }
+        else if(k.equals_key(k_set_connect_timeout())) { self.focus_edit(ctx, k, self.set_connect_timeout.to_view()) }
+        else if(k.equals_key(k_set_proxy_host())) { self.focus_edit(ctx, k, self.set_proxy_host.to_view()) }
+        else if(k.equals_key(k_set_proxy_port())) { self.focus_edit(ctx, k, self.set_proxy_port.to_view()) }
+        else if(k.equals_key(k_set_max_size())) { self.focus_edit(ctx, k, self.set_max_size.to_view()) }
+        else if(k.equals_key(k_set_min_disk())) { self.focus_edit(ctx, k, self.set_min_disk.to_view()) }
+        else if(k.equals_key(k_set_post_cmd())) { self.focus_edit(ctx, k, self.set_post_cmd.to_view()) }
+        else if(k.equals_key(k_set_yt_quality())) { self.focus_edit(ctx, k, self.set_yt_quality.to_view()) }
+        else if(k.equals_key(k_set_yt_format())) { self.focus_edit(ctx, k, self.set_yt_format.to_view()) }
+        else if(k.equals_key(k_set_yt_max())) { self.focus_edit(ctx, k, self.set_yt_max.to_view()) }
+        else if(k.equals_key(k_set_yt_proxy())) { self.focus_edit(ctx, k, self.set_yt_proxy.to_view()) }
+        else if(k.equals_key(k_set_min_segment())) { self.focus_edit(ctx, k, self.set_min_segment.to_view()) }
+        else if(k.equals_key(k_set_temp_folder())) { self.focus_edit(ctx, k, self.set_temp_folder.to_view()) }
+        else if(k.equals_key(k_set_referer())) { self.focus_edit(ctx, k, self.set_referer.to_view()) }
+        else if(k.equals_key(k_set_auth())) { self.focus_edit(ctx, k, self.set_auth.to_view()) }
+        else if(k.equals_key(k_set_filename_template())) { self.focus_edit(ctx, k, self.set_filename_template.to_view()) }
+        else if(k.equals_key(k_set_checksum())) { self.focus_edit(ctx, k, self.set_checksum.to_view()) }
+        else if(k.equals_key(k_set_language())) { self.focus_edit(ctx, k, self.set_language.to_view()) }
+        else if(k.equals_key(k_set_max_history())) { self.focus_edit(ctx, k, self.set_max_history.to_view()) }
+        else if(k.equals_key(k_set_sched_start())) { self.focus_edit(ctx, k, self.set_sched_start.to_view()) }
+        else if(k.equals_key(k_set_sched_end())) { self.focus_edit(ctx, k, self.set_sched_end.to_view()) }
+        else if(k.equals_key(k_set_per_limit())) { self.focus_edit(ctx, k, self.set_per_limit.to_view()) }
+        else if(k.equals_key(k_set_yt_output())) { self.focus_edit(ctx, k, self.set_yt_output.to_view()) }
+        else if(k.equals_key(k_set_yt_audio_format())) { self.focus_edit(ctx, k, self.set_yt_audio_format.to_view()) }
+        else if(k.equals_key(k_set_yt_audio_quality())) { self.focus_edit(ctx, k, self.set_yt_audio_quality.to_view()) }
+        else if(k.equals_key(k_set_yt_recode())) { self.focus_edit(ctx, k, self.set_yt_recode.to_view()) }
+        else if(k.equals_key(k_set_yt_merge())) { self.focus_edit(ctx, k, self.set_yt_merge.to_view()) }
+        else if(k.equals_key(k_set_yt_sub_langs())) { self.focus_edit(ctx, k, self.set_yt_sub_langs.to_view()) }
+        else if(k.equals_key(k_set_yt_convert_subs())) { self.focus_edit(ctx, k, self.set_yt_convert_subs.to_view()) }
+        else if(k.equals_key(k_set_yt_pl_start())) { self.focus_edit(ctx, k, self.set_yt_pl_start.to_view()) }
+        else if(k.equals_key(k_set_yt_pl_end())) { self.focus_edit(ctx, k, self.set_yt_pl_end.to_view()) }
+        else if(k.equals_key(k_set_yt_pl_items())) { self.focus_edit(ctx, k, self.set_yt_pl_items.to_view()) }
+        else if(k.equals_key(k_set_yt_geo_country())) { self.focus_edit(ctx, k, self.set_yt_geo_country.to_view()) }
+        else if(k.equals_key(k_set_yt_extractor_retries())) { self.focus_edit(ctx, k, self.set_yt_extractor_retries.to_view()) }
+        else if(k.equals_key(k_set_yt_socket_timeout())) { self.focus_edit(ctx, k, self.set_yt_socket_timeout.to_view()) }
+        else if(k.equals_key(k_set_yt_username())) { self.focus_edit(ctx, k, self.set_yt_username.to_view()) }
+        else if(k.equals_key(k_set_yt_password())) { self.focus_edit(ctx, k, self.set_yt_password.to_view()) }
+        else if(k.equals_key(k_set_yt_exec())) { self.focus_edit(ctx, k, self.set_yt_exec.to_view()) }
+        else if(k.equals_key(k_set_yt_ffmpeg())) { self.focus_edit(ctx, k, self.set_yt_ffmpeg.to_view()) }
+        else if(k.equals_key(k_set_yt_sb_mark())) { self.focus_edit(ctx, k, self.set_yt_sb_mark.to_view()) }
+        else if(k.equals_key(k_set_yt_source_addr())) { self.focus_edit(ctx, k, self.set_yt_source_addr.to_view()) }
+        else if(k.equals_key(k_set_yt_trim())) { self.focus_edit(ctx, k, self.set_yt_trim.to_view()) }
+        else if(k.equals_key(k_set_ff_vcodec())) { self.focus_edit(ctx, k, self.set_ff_vcodec.to_view()) }
+        else if(k.equals_key(k_set_ff_acodec())) { self.focus_edit(ctx, k, self.set_ff_acodec.to_view()) }
+        else if(k.equals_key(k_set_ff_abitrate())) { self.focus_edit(ctx, k, self.set_ff_abitrate.to_view()) }
+        else if(k.equals_key(k_set_move_completed())) { self.focus_edit(ctx, k, self.set_move_completed.to_view()) }
+        else if(k.equals_key(k_yt_url())) { self.focus_edit(ctx, k, self.yt_url.to_view()) }
+        else if(k.equals_key(k_search())) { self.focus_edit(ctx, k, self.search.to_view()) }
+    }
 }
 
-// Settings dialog building blocks. Top-level #universal components so the
-// framework's component resolver finds them (local var-components have no
-// precedent in this codebase). CdmSec renders a titled section with a plain-
-// language description; CdmRow is one label/description + control line.
-#universal CdmSec(props) {
-    return <div class="cdm-set-sec" id={props.id}>
-        <div class="cdm-set-sec-head">
-            <div class="cdm-set-title">{props.title}</div>
-            {props.desc ? <div class="cdm-set-desc">{props.desc}</div> : null}
-        </div>
-        {props.children}
-    </div>
+public impl Application for CdmUi {
+    public func on_start(&mut self, frame : &FrameInfo, ctx : &mut UiCtx) : Result<Unit,UiError> {
+        if(self.theme_dark) { ctx.set_theme_mode(ThemeMode.Dark) } else { ctx.set_theme_mode(ThemeMode.Light) }
+        self.poll()
+        self.last_poll_ms = ctx.now_ms()
+        return Result.Ok<Unit,UiError>(Unit{})
+    }
+
+    public func update(&mut self, ev : &UiEvent, ctx : &mut UiCtx) : Result<Unit,UiError> {
+        if(ev.kind == EventKind.Focus) { self.on_focus(ev.key, ctx) }
+        if(ev.kind == EventKind.TextInput || ev.kind == EventKind.KeyDown) {
+            self.sync_search(ctx)
+            if(self.add_open) { self.sync_add_fields(ctx) }
+            if(self.settings_open) { self.sync_settings_fields(ctx) }
+            if(self.edit_open) { self.sync_edit_fields(ctx) }
+            if(self.change_open) { self.sync_change_fields(ctx) }
+            if(self.yt_open) { self.sync_yt_fields(ctx) }
+        }
+        if(ev.kind == EventKind.Frame) {
+            var now = ctx.now_ms()
+            self.poll_file_dialog(ctx)
+            var yt_busy = self.yt_loading || self.yt_downloading
+            // request_frame() is the wake path: the host delivers exactly one
+            // more Frame event per request. Polling must therefore request a
+            // frame while busy (request_view only invalidates the view, it does
+            // not schedule another Frame, so async results stayed invisible).
+            if(yt_busy && (self.last_yt_poll_ms <= 0.0 || now - self.last_yt_poll_ms >= YT_POLL_MS as double)) {
+                self.last_yt_poll_ms = now
+                self.poll_yt(ctx)
+            }
+            if(self.tools_downloading && (self.last_tools_poll_ms <= 0.0 || now - self.last_tools_poll_ms >= YT_POLL_MS as double)) {
+                self.last_tools_poll_ms = now
+                self.poll_tools(ctx)
+            }
+            // Poll the queue at most once per second, not on every frame.
+            if(self.last_poll_ms <= 0.0 || now - self.last_poll_ms >= 1000.0) {
+                self.poll()
+                self.last_poll_ms = now
+                ctx.request_view()
+            }
+            if(self.any_active()) { ctx.request_view() }
+            if(self.yt_loading || self.yt_downloading || self.tools_downloading) { ctx.request_frame() }
+            // Keep asking for frames while a toast is alive so it can expire on
+            // its own; the view also hides it once past TOAST_MS even if the
+            // host is idle and delivers no further frames.
+            if(self.toast_open) {
+                if(now - self.toast_at >= TOAST_MS as double) { self.toast_open = false }
+                else { ctx.request_frame() }
+            }
+        }
+        if(ev.kind == EventKind.KeyDown) {
+            if(ev.modifiers.ctrl && ev.key_code == KeyCode.N) { self.open_add(ctx) }
+            else if(ev.modifiers.ctrl && ev.key_code == KeyCode.Comma) { self.open_settings() }
+            else if(ev.key_code == KeyCode.Escape) { self.close_file_dialog(); self.add_open = false; self.settings_open = false; self.edit_open = false; self.change_open = false; self.menu_slot = NO_SLOT; self.toast_open = false; self.confirm_open = false; self.confirm_kind = CONFIRM_NONE; if(!self.yt_loading && !self.yt_downloading) { self.yt_open = false }; self.tools_open = false; ctx.request_view() }
+        }
+        if(ev.kind == EventKind.Command) {
+            switch(ev.payload) {
+                Command(p) => { self.handle_command(p.id.raw(), ctx) }
+                default => { }
+            }
+        }
+        return Result.Ok<Unit,UiError>(Unit{})
+    }
+
+    public func view(&self, frame : &FrameInfo, b : &mut ViewBuilder) : Result<NodeId,UiError> {
+        return Result.Ok<NodeId,UiError>(self.build_view(frame, b))
+    }
+
+    public func paint(&self, frame : &FrameInfo, canvas : CanvasPaint, p : &mut Painter) : Result<Unit,UiError> {
+        return Result.Ok<Unit,UiError>(Unit{})
+    }
+
+    public func on_close(&mut self, frame : &FrameInfo, ctx : &mut UiCtx) : CloseAction {
+        return CloseAction.Allow
+    }
 }
 
-#universal CdmRow(props) {
-    return <div class="cdm-set-row">
-        <div class="cdm-set-row-text">
-            <div class="cdm-set-row-label">{props.label}</div>
-            {props.desc ? <div class="cdm-set-row-desc">{props.desc}</div> : null}
-        </div>
-        {props.children}
-    </div>
-}
-// ─── Settings dialog ───────────────────────────────────────────────────────
-// Extracted into its own component: the deep tab ternaries live in a fresh
-// component scope (a current parser bug mis-tracks deeply nested ternaries in
-// the main tree), and the dialog keeps its own nav state.
-#universal CdmSettingsDialog(props) {
-    state settingsGroup = "general"
-    state settingsSection = "download-folder"
-    return <div class="cdm-dialog-overlay" onClick={props.close}>
-                <div class="cdm-dialog cdm-dialog-wide" onClick={(e) => { e.stopPropagation() }}>
-                    <div class="cdm-dialog-header">
-                        <div class="cdm-dialog-title"><span class="cdm-ic cdm-ic-sliders"></span> Settings</div>
-                        <button class="cdm-dialog-close" onClick={props.close}>&#10005;</button>
-                    </div>
-                    <div class="cdm-dialog-body cdm-set-body">
-                        <div class="cdm-set-navwrap">
-                            <div class="cdm-set-groups">
-                                <button class={"cdm-set-group" + (settingsGroup === "general" ? " cdm-set-group-active" : "")} onClick={() => { settingsGroup = "general"; settingsSection = "download-folder" }}>General</button>
-                                <button class={"cdm-set-group" + (settingsGroup === "network" ? " cdm-set-group-active" : "")} onClick={() => { settingsGroup = "network"; settingsSection = "identification" }}>Network</button>
-                                <button class={"cdm-set-group" + (settingsGroup === "youtube" ? " cdm-set-group-active" : "")} onClick={() => { settingsGroup = "youtube"; settingsSection = "video" }}>YouTube</button>
-                                <button class={"cdm-set-group" + (settingsGroup === "advanced" ? " cdm-set-group-active" : "")} onClick={() => { settingsGroup = "advanced"; settingsSection = "limits" }}>System</button>
-                            </div>
-                            {settingsGroup === "general" ? <div class="cdm-set-tabs">
-                                <button class={"cdm-set-nav" + (settingsSection === "download-folder" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "download-folder" }}>Downloads</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "parallel-downloads" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "parallel-downloads" }}>Parallel</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "splitting" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "splitting" }}>Splitting</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "speed" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "speed" }}>Speed</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "organization" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "organization" }}>Organization</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "reliability" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "reliability" }}>Reliability</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "automation" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "automation" }}>Automation</button>
-                            </div> : null}
-                            {settingsGroup === "network" ? <div class="cdm-set-tabs">
-                                <button class={"cdm-set-nav" + (settingsSection === "identification" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "identification" }}>Headers</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "connection" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "connection" }}>Connection</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "cookies-and-ssl" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "cookies-and-ssl" }}>Cookies and SSL</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "proxy" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "proxy" }}>Proxy</button>
-                            </div> : null}
-                            {settingsGroup === "youtube" ? <div class="cdm-set-tabs">
-                                <button class={"cdm-set-nav" + (settingsSection === "video" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "video" }}>Video</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "audio" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "audio" }}>Audio</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "subtitles" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "subtitles" }}>Subtitles</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "metadata" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "metadata" }}>Metadata</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "playlists" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "playlists" }}>Playlists</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "sponsorblock" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "sponsorblock" }}>Advanced</button>
-                            </div> : null}
-                            {settingsGroup === "advanced" ? <div class="cdm-set-tabs">
-                                <button class={"cdm-set-nav" + (settingsSection === "limits" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "limits" }}>Limits</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "files" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "files" }}>Files</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "ffmpeg" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "ffmpeg" }}>ffmpeg</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "appearance" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "appearance" }}>Appearance</button>
-                                <button class={"cdm-set-nav" + (settingsSection === "backup" ? " cdm-set-nav-active" : "")} onClick={() => { settingsSection = "backup" }}>Backup</button>
-                            </div> : null}
-                        </div>
-                        <div class="cdm-set-panel">
-
-                        {settingsSection === "download-folder" ? <CdmSec id="download-folder" title="Download folder" desc="Where completed files are saved. Category subfolders may add a folder inside this one.">
-                            <CdmRow label="Save files to" desc="">
-                                <div class="cdm-set-controls">
-                                <input type="text" value={props.settings.download_dir}
-                                    onChange={(e) => { props.settings.download_dir = e.target.value }} />
-                                <button class="cdm-btn" onClick={() => {
-                                    props.bridge("browse_folder", "{}", function(d) {
-                                        if(d && d.ok && d.path) {
-                                            props.settings.download_dir = d.path
-                                            // Persist to native so settings_json reflects the change,
-                                            // then re-fetch to trigger a full re-render.
-                                            props.bridge("settings_set", JSON.stringify({download_dir: d.path}), function() {
-                                                props.refresh()
-                                            })
-                                            props.toast("Folder: " + d.path, "success")
-                                        }
-                                    })
-                                }}>Browse</button>
-                                </div>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "parallel-downloads" ? <CdmSec id="parallel-downloads" title="Parallel downloads" desc="How many downloads run at the same time. More is not always faster — some servers throttle.">
-                            <CdmRow label="At the same time" desc="1 to 10. If a download looks stuck, try lowering this.">
-                                <div class="cdm-set-controls"><input type="number" min="1" max="10" value={props.settings.max_concurrent}
-                                    onChange={(e) => { props.settings.max_concurrent = parseInt(e.target.value) || 1 }} /></div>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "splitting" ? <CdmSec id="splitting" title="Splitting" desc="Big files are downloaded in several pieces at once, which is usually faster. Small files are never split.">
-                            <CdmRow label="Pieces per download" desc="2 to 32. More pieces help on fast, reliable servers.">
-                                <div class="cdm-set-controls"><input type="number" min="2" max="32" value={props.settings.max_segments}
-                                    onChange={(e) => { props.settings.max_segments = parseInt(e.target.value) || 4 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Allow splitting" desc="Turn off to always download in one piece. Some servers behave better that way.">
-                                <Switch checked={props.settings.allow_segments} size="sm" onChange={(e) => { props.settings.allow_segments = e.target.checked }}> </Switch>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "speed" ? <CdmSec id="speed" title="Speed" desc="Limits how fast ChemicalDM downloads. Useful when you need your connection for other things.">
-                            <CdmRow label="Overall speed limit" desc="KB per second, shared by all downloads. 0 means no limit.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={props.settings.speed_limit_kbps}
-                                    onChange={(e) => { props.settings.speed_limit_kbps = parseInt(e.target.value) || 0 }} /></div>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "organization" ? <CdmSec id="organization" title="Organization" desc="How finished files are sorted and named when two files would share a name.">
-                            <CdmRow label="Sort into category folders" desc="Videos, music, programs and archives each get their own folder inside the download folder.">
-                                <Switch checked={props.settings.use_categories} size="sm" onChange={(e) => { props.settings.use_categories = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Duplicate files" desc="What to do when the download folder already has a file with the same name.">
-                                <select value={props.settings.duplicate_action}
-                                    onChange={(e) => { props.settings.duplicate_action = parseInt(e.target.value) || 0 }}>
-                                    <option value="0">Rename new file as "name (1).ext"</option>
-                                    <option value="1">Overwrite the old file</option>
-                                    <option value="2">Skip the download</option>
-                                </select>
-                            </CdmRow>
-                            <CdmRow label="Auto-rename duplicates" desc="Extra safety net: rename even if the duplicate check is off.">
-                                <Switch checked={props.settings.auto_rename_duplicates || false} size="sm" onChange={(e) => { props.settings.auto_rename_duplicates = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Move completed files to" desc="Leave empty to keep files in the download folder.">
-                                <div class="cdm-set-controls"><input type="text" value={props.settings.move_completed_to || ""}
-                                    placeholder="Leave in the download folder"
-                                    onChange={(e) => { props.settings.move_completed_to = e.target.value }} /></div>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "reliability" ? <CdmSec id="reliability" title="Reliability" desc="What ChemicalDM does when a connection drops mid-download.">
-                            <CdmRow label="Resume interrupted downloads" desc="Continue where the download left off instead of starting over. Works with most modern servers.">
-                                <Switch checked={props.settings.enable_resume} size="sm" onChange={(e) => { props.settings.enable_resume = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Retry failed downloads" desc="How many times to retry automatically. Use -1 to keep trying forever, 0 to never retry.">
-                                <div class="cdm-set-controls"><input type="number" min="-1" value={props.settings.max_retries}
-                                    onChange={(e) => { props.settings.max_retries = parseInt(e.target.value) }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Wait between retries" desc="Seconds to wait before each retry attempt.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={Math.round((props.settings.retry_delay_ms || 0) / 1000)}
-                                    onChange={(e) => { props.settings.retry_delay_ms = (parseInt(e.target.value) || 0) * 1000 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Auto-resume failed downloads at launch" desc="When the app starts, automatically retry downloads that failed last time.">
-                                <Switch checked={props.settings.auto_resume_failed} size="sm" onChange={(e) => { props.settings.auto_resume_failed = e.target.checked }}> </Switch>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "automation" ? <CdmSec id="automation" title="Automation" desc="Hands-free conveniences.">
-                            <CdmRow label="Monitor clipboard for URLs" desc="Offer to download when a link is copied.">
-                                <Switch checked={props.settings.clipboard_monitor || false} size="sm" onChange={(e) => { props.settings.clipboard_monitor = e.target.checked }}> </Switch>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "video" ? <CdmSec id="video" title="Video" desc="Quality and container for YouTube downloads.">
-                            <CdmRow label="Video quality" desc="Best available picks the highest resolution the video offers.">
-                                <select value={props.settings.yt_quality || ""}
-                                    onChange={(e) => { props.settings.yt_quality = e.target.value }}>
-                                    <option value="">Best available</option>
-                                    <option value="2160">2160p (4K)</option>
-                                    <option value="1440">1440p (2K)</option>
-                                    <option value="1080">1080p</option>
-                                    <option value="720">720p</option>
-                                    <option value="480">480p</option>
-                                </select>
-                            </CdmRow>
-                            <CdmRow label="Container" desc="MP4 plays on everything.">
-                                <select value={props.settings.yt_format || ""}
-                                    onChange={(e) => { props.settings.yt_format = e.target.value }}>
-                                    <option value="">Best compatibility</option>
-                                    <option value="mp4">MP4</option>
-                                    <option value="mkv">MKV</option>
-                                    <option value="webm">WebM</option>
-                                </select>
-                            </CdmRow>
-                            <CdmRow label="Merge format" desc="When video and audio come as separate streams, they are merged into this container.">
-                                <select value={props.settings.yt_merge_output_format || "mp4"}
-                                    onChange={(e) => { props.settings.yt_merge_output_format = e.target.value }}>
-                                    <option value="mp4">MP4</option>
-                                    <option value="mkv">MKV</option>
-                                    <option value="webm">WebM</option>
-                                    <option value="avi">AVI</option>
-                                </select>
-                            </CdmRow>
-                            <CdmRow label="Recode after download" desc="Extra re-encoding pass. Only use if you need a specific format.">
-                                <select value={props.settings.yt_recode_video || ""}
-                                    onChange={(e) => { props.settings.yt_recode_video = e.target.value }}>
-                                    <option value="">Do not recode</option>
-                                    <option value="mp4">MP4</option>
-                                    <option value="mkv">MKV</option>
-                                    <option value="webm">WebM</option>
-                                </select>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "audio" ? <CdmSec id="audio" title="Audio" desc="Save just the sound, or attach audio handling to video downloads.">
-                            <CdmRow label="Download audio only" desc="Saves an audio file instead of a video.">
-                                <Switch checked={props.settings.yt_audio_only || false} size="sm" onChange={(e) => { props.settings.yt_audio_only = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Audio format" desc="Used when downloading audio only.">
-                                <select value={props.settings.yt_audio_format || ""}
-                                    onChange={(e) => { props.settings.yt_audio_format = e.target.value }}>
-                                    <option value="">Best available</option>
-                                    <option value="mp3">MP3</option>
-                                    <option value="aac">AAC</option>
-                                    <option value="flac">FLAC</option>
-                                    <option value="opus">Opus</option>
-                                    <option value="vorbis">Vorbis</option>
-                                </select>
-                            </CdmRow>
-                            <CdmRow label="Audio quality" desc="0 is best, 10 is worst. Applies to lossy formats like MP3.">
-                                <div class="cdm-set-controls"><input type="number" min="0" max="10" value={props.settings.yt_audio_quality || 0}
-                                    onChange={(e) => { props.settings.yt_audio_quality = parseInt(e.target.value) || 0 }} /></div>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "playlists" ? <CdmSec id="playlists" title="Playlists" desc="How playlists are downloaded.">
-                            <CdmRow label="Limit items per playlist" desc="0 downloads the whole playlist.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={props.settings.yt_max_playlist_items || 0}
-                                    onChange={(e) => { props.settings.yt_max_playlist_items = parseInt(e.target.value) || 0 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Start at item" desc="First video to download, counting from 1.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={props.settings.yt_playlist_start || 0}
-                                    onChange={(e) => { props.settings.yt_playlist_start = parseInt(e.target.value) || 0 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Stop after item" desc="0 downloads to the end of the playlist.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={props.settings.yt_playlist_end || 0}
-                                    onChange={(e) => { props.settings.yt_playlist_end = parseInt(e.target.value) || 0 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Only these items" desc="Comma-separated positions, e.g. 1,2,5-10. Leave empty for all.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.yt_playlist_items || ""}
-                                        placeholder="All items"
-                                        onChange={(e) => { props.settings.yt_playlist_items = e.target.value }} />
-                                    {props.settings.yt_playlist_items ? <button class="cdm-set-reset" onClick={() => { props.reset("yt_playlist_items") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Output name pattern" desc="Advanced: yt-dlp output template, e.g. %(title)s.%(ext)s.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.yt_output_template || ""}
-                                        placeholder="Title.ext (default)"
-                                        onChange={(e) => { props.settings.yt_output_template = e.target.value }} />
-                                    {props.settings.yt_output_template ? <button class="cdm-set-reset" onClick={() => { props.reset("yt_output_template") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                        </CdmSec> : null}                        {settingsSection === "subtitles" ? <CdmSec id="subtitles" title="Subtitles" desc="Download and embed subtitle tracks.">
-                            <CdmRow label="Download subtitles" desc="Save subtitle files next to the video.">
-                                <Switch checked={props.settings.yt_write_subs || false} size="sm" onChange={(e) => { props.settings.yt_write_subs = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Include auto-generated" desc="Also fetch YouTube's auto-generated captions.">
-                                <Switch checked={props.settings.yt_write_auto_subs || false} size="sm" onChange={(e) => { props.settings.yt_write_auto_subs = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Languages" desc="Comma-separated codes, e.g. en,ja,es.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.yt_sub_langs || ""}
-                                        placeholder="English only"
-                                        onChange={(e) => { props.settings.yt_sub_langs = e.target.value }} />
-                                    {props.settings.yt_sub_langs ? <button class="cdm-set-reset" onClick={() => { props.reset("yt_sub_langs") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Embed subtitles in video" desc="Bake subtitles into the container so players show them without extra files.">
-                                <Switch checked={props.settings.yt_embed_subs || false} size="sm" onChange={(e) => { props.settings.yt_embed_subs = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Convert subtitles to" desc="SRT works in most players.">
-                                <select value={props.settings.yt_convert_subs || ""}
-                                    onChange={(e) => { props.settings.yt_convert_subs = e.target.value }}>
-                                    <option value="">Keep original format</option>
-                                    <option value="srt">SRT</option>
-                                    <option value="vtt">VTT</option>
-                                    <option value="ass">ASS</option>
-                                </select>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "metadata" ? <CdmSec id="metadata" title="Metadata" desc="Extra information saved with or inside the video.">
-                            <CdmRow label="Embed metadata" desc="Write title, artist and other tags into the file.">
-                                <Switch checked={props.settings.yt_embed_metadata !== false} size="sm" onChange={(e) => { props.settings.yt_embed_metadata = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Embed thumbnail as cover art" desc="Shows the video thumbnail in music players and file managers.">
-                                <Switch checked={props.settings.yt_embed_thumbnail || false} size="sm" onChange={(e) => { props.settings.yt_embed_thumbnail = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Write description file" desc="Saves video description as a .description text file.">
-                                <Switch checked={props.settings.yt_write_description || false} size="sm" onChange={(e) => { props.settings.yt_write_description = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Write info.json file" desc="All known video data as JSON. Useful for archiving.">
-                                <Switch checked={props.settings.yt_write_info_json || false} size="sm" onChange={(e) => { props.settings.yt_write_info_json = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Write comments" desc="Also saves video comments. Slows things down for large videos.">
-                                <Switch checked={props.settings.yt_write_comments || false} size="sm" onChange={(e) => { props.settings.yt_write_comments = e.target.checked }}> </Switch>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "sponsorblock" ? <CdmSec id="sponsorblock" title="SponsorBlock" desc="Skip or remove in-video sponsor reads and self-promotion, using the community SponsorBlock database.">
-                            <CdmRow label="Remove sponsor segments" desc="Cuts sponsor reads out of the saved video.">
-                                <Switch checked={props.settings.yt_remove_sponsorblock || false} size="sm" onChange={(e) => { props.settings.yt_remove_sponsorblock = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Mark sponsor segments" desc="Keeps the video intact but tags segments with these SponsorBlock categories.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.yt_sponsorblock_mark || ""}
-                                        placeholder="Do not mark"
-                                        onChange={(e) => { props.settings.yt_sponsorblock_mark = e.target.value }} />
-                                    {props.settings.yt_sponsorblock_mark ? <button class="cdm-set-reset" onClick={() => { props.reset("yt_sponsorblock_mark") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Run command after each download" desc="Advanced: yt-dlp --exec, with {} as the output file.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.yt_exec_cmd || ""}
-                                        placeholder="No command"
-                                        onChange={(e) => { props.settings.yt_exec_cmd = e.target.value }} />
-                                    {props.settings.yt_exec_cmd ? <button class="cdm-set-reset" onClick={() => { props.reset("yt_exec_cmd") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="ASCII-only filenames" desc="Avoid special characters in saved file names.">
-                                <Switch checked={props.settings.yt_restrict_filenames || false} size="sm" onChange={(e) => { props.settings.yt_restrict_filenames = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Limit filename length" desc="Truncate file names to this many characters. 0 keeps full names.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={props.settings.yt_trim_filenames || 0}
-                                    onChange={(e) => { props.settings.yt_trim_filenames = parseInt(e.target.value) || 0 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Do not overwrite existing files" desc="Skip a YouTube download when its file already exists.">
-                                <Switch checked={props.settings.yt_no_overwrites || false} size="sm" onChange={(e) => { props.settings.yt_no_overwrites = e.target.checked }}> </Switch>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "identification" ? <CdmSec id="identification" title="Identification" desc="How ChemicalDM presents itself to websites. Most downloads work fine with the defaults.">
-                            <CdmRow label="User-Agent" desc="Only change this if a site blocks the default.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.user_agent || ""}
-                                        placeholder="Default (ChemicalDM)"
-                                        onChange={(e) => { props.settings.user_agent = e.target.value }} />
-                                    {props.settings.user_agent ? <button class="cdm-set-reset" onClick={() => { props.reset("user_agent") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Referer header" desc="Sends a referring address with requests. Rarely needed.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.referer_header || ""}
-                                        placeholder="None"
-                                        onChange={(e) => { props.settings.referer_header = e.target.value }} />
-                                    {props.settings.referer_header ? <button class="cdm-set-reset" onClick={() => { props.reset("referer_header") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Authorization header" desc="For servers that require a token, e.g. Bearer abc123.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.auth_header || ""}
-                                        placeholder="None"
-                                        onChange={(e) => { props.settings.auth_header = e.target.value }} />
-                                    {props.settings.auth_header ? <button class="cdm-set-reset" onClick={() => { props.reset("auth_header") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "connection" ? <CdmSec id="connection" title="Connection" desc="Low-level network behaviour. Leave as is unless downloads misbehave.">
-                            <CdmRow label="Connect timeout" desc="Give up connecting after this many seconds.">
-                                <div class="cdm-set-controls"><input type="number" min="1" value={props.settings.connect_timeout || 30}
-                                    onChange={(e) => { props.settings.connect_timeout = parseInt(e.target.value) || 30 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Force IPv4" desc="Skip IPv6 entirely. Helps on networks with broken IPv6.">
-                                <Switch checked={props.settings.force_ipv4 || false} size="sm" onChange={(e) => { props.settings.force_ipv4 = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Force IPv6" desc="IPv4 and IPv6 cannot both be forced.">
-                                <Switch checked={props.settings.force_ipv6 || false} size="sm" onChange={(e) => { props.settings.force_ipv6 = e.target.checked }}> </Switch>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "cookies-and-ssl" ? <CdmSec id="cookies-and-ssl" title="Cookies and SSL" desc="Signed-in downloads and certificate handling.">
-                            <CdmRow label="Cookie file" desc="Export a cookies.txt from your browser to download from sites you are signed in to.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.cookie_file || ""}
-                                        placeholder="Not using cookies"
-                                        onChange={(e) => { props.settings.cookie_file = e.target.value }} />
-                                    {props.settings.cookie_file ? <button class="cdm-set-reset" onClick={() => { props.reset("cookie_file") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Verify SSL certificates" desc="Turn off only for servers with self-signed certificates — this reduces security.">
-                                <Switch checked={props.settings.verify_ssl !== false} size="sm" onChange={(e) => { props.settings.verify_ssl = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Skip SSL verification for YouTube" desc="yt-dlp only. For networks that intercept HTTPS traffic.">
-                                <Switch checked={props.settings.yt_no_check_certificates || false} size="sm" onChange={(e) => { props.settings.yt_no_check_certificates = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Legacy SSL connections" desc="Allow older TLS versions for very old servers.">
-                                <Switch checked={props.settings.yt_legacy_server_connect || false} size="sm" onChange={(e) => { props.settings.yt_legacy_server_connect = e.target.checked }}> </Switch>
-                            </CdmRow>
-                        </CdmSec> : null}
-
-                        {settingsSection === "proxy" ? <CdmSec id="proxy" title="Proxy" desc="Route downloads through a proxy server. All fields are optional.">
-                            <CdmRow label="HTTP proxy host" desc="Address of the proxy, e.g. 127.0.0.1. Leave empty for direct connection.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.proxy_host || ""}
-                                        placeholder="Direct connection"
-                                        onChange={(e) => { props.settings.proxy_host = e.target.value }} />
-                                    {props.settings.proxy_host ? <button class="cdm-set-reset" onClick={() => { props.reset("proxy_host") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="HTTP proxy port" desc="Usually 8080 or 1080.">
-                                <div class="cdm-set-controls"><input type="number" min="0" max="65535" value={props.settings.proxy_port || 0}
-                                    onChange={(e) => { props.settings.proxy_port = parseInt(e.target.value) || 0 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="YouTube proxy" desc="Separate proxy for yt-dlp, e.g. socks5://127.0.0.1:1080.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.yt_proxy || ""}
-                                        placeholder="Same as above (none by default)"
-                                        onChange={(e) => { props.settings.yt_proxy = e.target.value }} />
-                                    {props.settings.yt_proxy ? <button class="cdm-set-reset" onClick={() => { props.reset("yt_proxy") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Source IP address" desc="Use a specific network interface. Leave empty for automatic.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.yt_source_address || ""}
-                                        placeholder="Automatic"
-                                        onChange={(e) => { props.settings.yt_source_address = e.target.value }} />
-                                    {props.settings.yt_source_address ? <button class="cdm-set-reset" onClick={() => { props.reset("yt_source_address") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Geo-restriction bypass" desc="Work around region-locked videos.">
-                                <Switch checked={props.settings.yt_geo_bypass || false} size="sm" onChange={(e) => { props.settings.yt_geo_bypass = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="Geo-bypass country" desc="Pretend to browse from this country code, e.g. US.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.yt_geo_bypass_country || ""}
-                                        placeholder="Automatic"
-                                        onChange={(e) => { props.settings.yt_geo_bypass_country = e.target.value }} />
-                                    {props.settings.yt_geo_bypass_country ? <button class="cdm-set-reset" onClick={() => { props.reset("yt_geo_bypass_country") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Socket timeout (YouTube)" desc="Give up on stalled YouTube requests after this many seconds.">
-                                <div class="cdm-set-controls"><input type="number" min="1" value={props.settings.yt_socket_timeout || 30}
-                                    onChange={(e) => { props.settings.yt_socket_timeout = parseInt(e.target.value) || 30 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Extractor retries (YouTube)" desc="Retry failed video-page lookups this many times.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={props.settings.yt_extractor_retries || 3}
-                                    onChange={(e) => { props.settings.yt_extractor_retries = parseInt(e.target.value) || 3 }} /></div>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "limits" ? <CdmSec id="limits" title="Limits" desc="Guard rails for large downloads and full disks.">
-                            <CdmRow label="Max download size" desc="Downloads bigger than this are rejected. 0 disables the check.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={Math.round((props.settings.max_download_size || 0) / 1048576)}
-                                    onChange={(e) => { props.settings.max_download_size = (parseInt(e.target.value) || 0) * 1048576 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Min free disk space" desc="Pause before writing if the disk has less than this much room left.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={props.settings.min_disk_space_mb || 0}
-                                    onChange={(e) => { props.settings.min_disk_space_mb = parseInt(e.target.value) || 0 }} /></div>
-                            </CdmRow>
-                            <CdmRow label="Per-download speed limit" desc="KB per second for each individual download. 0 means no limit.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={props.settings.bandwidth_limit_per || 0}
-                                    onChange={(e) => { props.settings.bandwidth_limit_per = parseInt(e.target.value) || 0 }} /></div>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "files" ? <CdmSec id="files" title="Files" desc="Naming and automatic actions for finished downloads.">
-                            <CdmRow label="Filename template" desc="Advanced: available placeholders are name, ext and date.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.filename_template || ""}
-                                        placeholder="Original names"
-                                        onChange={(e) => { props.settings.filename_template = e.target.value }} />
-                                    {props.settings.filename_template ? <button class="cdm-set-reset" onClick={() => { props.reset("filename_template") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Checksum verification" desc="Verify finished downloads against a published checksum.">
-                                <select value={props.settings.checksum || ""}
-                                    onChange={(e) => { props.settings.checksum = e.target.value }}>
-                                    <option value="">Disabled</option>
-                                    <option value="md5">MD5</option>
-                                    <option value="sha256">SHA-256</option>
-                                </select>
-                            </CdmRow>
-                            <CdmRow label="Run command after download" desc="Runs with the output file path. Leave empty for nothing.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.post_download_cmd || ""}
-                                        placeholder="No command"
-                                        onChange={(e) => { props.settings.post_download_cmd = e.target.value }} />
-                                    {props.settings.post_download_cmd ? <button class="cdm-set-reset" onClick={() => { props.reset("post_download_cmd") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "ffmpeg" ? <CdmSec id="ffmpeg" title="ffmpeg" desc="Re-encoding options for merged YouTube videos. Default keeps the original quality.">
-                            <CdmRow label="Video codec" desc="Re-encoding is slower. Keep original unless you need a specific codec.">
-                                <select value={props.settings.ffmpeg_video_codec || ""}
-                                    onChange={(e) => { props.settings.ffmpeg_video_codec = e.target.value }}>
-                                    <option value="">Keep original</option>
-                                    <option value="h264">H.264 (most compatible)</option>
-                                    <option value="h265">H.265 / HEVC (smaller files)</option>
-                                    <option value="vp9">VP9</option>
-                                    <option value="av1">AV1</option>
-                                </select>
-                            </CdmRow>
-                            <CdmRow label="Audio codec">
-                                <select value={props.settings.ffmpeg_audio_codec || ""}
-                                    onChange={(e) => { props.settings.ffmpeg_audio_codec = e.target.value }}>
-                                    <option value="">Keep original</option>
-                                    <option value="aac">AAC</option>
-                                    <option value="mp3">MP3</option>
-                                    <option value="opus">Opus</option>
-                                </select>
-                            </CdmRow>
-                            <CdmRow label="Audio bitrate" desc="Only used when an audio codec is set.">
-                                <select value={props.settings.ffmpeg_audio_bitrate || ""}
-                                    onChange={(e) => { props.settings.ffmpeg_audio_bitrate = e.target.value }}>
-                                    <option value="">Automatic</option>
-                                    <option value="128K">128 Kbps</option>
-                                    <option value="192K">192 Kbps</option>
-                                    <option value="256K">256 Kbps</option>
-                                    <option value="320K">320 Kbps</option>
-                                </select>
-                            </CdmRow>
-                            <CdmRow label="ffmpeg location" desc="Leave empty to use the version bundled with or installed by the app.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.yt_ffmpeg_location || ""}
-                                        placeholder="Automatic"
-                                        onChange={(e) => { props.settings.yt_ffmpeg_location = e.target.value }} />
-                                    {props.settings.yt_ffmpeg_location ? <button class="cdm-set-reset" onClick={() => { props.reset("yt_ffmpeg_location") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                        </CdmSec> : null}
-
-                        {settingsSection === "appearance" ? <CdmSec id="appearance" title="Appearance" desc="How ChemicalDM looks and sounds.">
-                            <CdmRow label="Theme" desc="Auto follows your system appearance.">
-                                <select value={props.settings.theme || "auto"}
-                                    onChange={(e) => { props.settings.theme = e.target.value }}>
-                                    <option value="auto">Auto (system)</option>
-                                    <option value="dark">Dark</option>
-                                    <option value="light">Light</option>
-                                </select>
-                            </CdmRow>
-                            <CdmRow label="Language" desc="Application language. Empty uses your system language.">
-                                <div class="cdm-set-controls">
-                                    <input type="text" value={props.settings.language || ""}
-                                        placeholder="System language"
-                                        onChange={(e) => { props.settings.language = e.target.value }} />
-                                    {props.settings.language ? <button class="cdm-set-reset" onClick={() => { props.reset("language") }}>Reset</button> : null}
-                                </div>
-                            </CdmRow>
-                            <CdmRow label="Desktop notifications" desc="Notify when downloads finish or fail.">
-                                <Switch checked={props.settings.notifications_enabled !== false} size="sm" onChange={(e) => { props.settings.notifications_enabled = e.target.checked }}> </Switch>
-                            </CdmRow>
-                            <CdmRow label="History length" desc="How many finished downloads to keep in the list. 0 keeps everything.">
-                                <div class="cdm-set-controls"><input type="number" min="0" value={props.settings.max_history || 0}
-                                    onChange={(e) => { props.settings.max_history = parseInt(e.target.value) || 0 }} /></div>
-                            </CdmRow>
-                        </CdmSec> : null}
-                        {settingsSection === "backup" ? <CdmSec id="backup" title="Backup" desc="Move your settings between machines.">
-                            <div class="cdm-set-buttons">
-                                <button class="cdm-btn" onClick={() => {
-                                    var path = prompt("Export settings to file:", "/tmp/cdm-props.settings.json")
-                                    if(path) {
-                                        props.bridge("settings_export", JSON.stringify({ path: path }), function(d) {
-                                            if(d && d.ok) { props.toast("Settings exported to " + path) }
-                                            else { props.toast(d && d.error ? d.error : "Export failed", "error") }
-                                        })
-                                    }
-                                }}>Export Settings</button>
-                                <button class="cdm-btn" onClick={() => {
-                                    var path = prompt("Import settings from file:", "/tmp/cdm-props.settings.json")
-                                    if(path) {
-                                        props.bridge("settings_import", JSON.stringify({ path: path }), function(d) {
-                                            if(d && d.ok) {
-                                                props.toast("Settings imported — refreshing")
-                                                props.refresh()
-                                            } else {
-                                                props.toast(d && d.error ? d.error : "Import failed", "error")
-                                            }
-                                        })
-                                    }
-                                }}>Import Settings</button>
-                            </div>
-                            <div class="cdm-set-note">Export saves all current settings to a JSON file. Import applies settings from such a file and saves them immediately.</div>
-                        </CdmSec> : null}
-                    </div>
-                    </div>
-                    <div class="cdm-dialog-footer">
-                        <button class="cdm-btn" onClick={props.close}>Cancel</button>
-                        <button class="cdm-add-btn" onClick={props.apply}>Save Settings</button>
-                    </div>
-                </div>
-            </div>
+// Integer → string without an intermediate allocation dance.
+func int_to_string(v : int) : string {
+    var s = string()
+    s.append_integer(v as bigint)
+    return s
 }
 
+} // end namespace cdm

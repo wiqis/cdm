@@ -1,8 +1,9 @@
 # AGENTS.md — ChemicalDM (`cdm`) and `cdmlib`
 
 Guidance for AI agents working on ChemicalDM, a download-manager desktop app written in
-the Chemical programming language, living at `lang/compiled/cdm/` inside the chemical
-compiler repo. This directory is its own git repo (nested, not a submodule).
+the Chemical programming language, living at `Desktop/cdm/` in the Wiqis workspace
+(`/home/wakaztahir/work/wiqis/Desktop/cdm` on the primary machine). This directory is its
+own git repo (nested in the workspace, not a submodule).
 
 ---
 
@@ -13,21 +14,28 @@ segmented, resumable HTTP downloads — without inheriting a whole application.
 
 | Belongs in `cdmlib/` | Belongs in the app (`src/`) |
 |---|---|
-| Queue management, task lifecycle states | GUI / webview / HTML / CSS |
-| Segmented + single-stream engine, threads | JSON wire format for the UI bridge |
+| Queue management, task lifecycle states | Native UI (Chemical `ui` + `ui_kit`), dialogs, commands |
+| Segmented + single-stream engine, threads | UI-facing serialization (`settings_json`, `item_to_json`) |
 | HTTP probe / range requests / redirects | Settings persistence (`config.txt`, `queue.txt`) |
 | Resume via Range + `.part` files | Category routing (extension → subfolder) |
 | Filename sanitize/suggest from URL | yt-dlp / ffmpeg tooling & process execution |
 | Retry policy, speed limiting, pause/cancel | CLI parsing, validation, error codes for users |
 | Duplicate-name resolution (`name (N).ext`) | Clipboard/open-file/show-folder desktop actions |
 
-**cdmlib dependency budget:** `cstd`, `std`, `core`, `net`, `http`, `fs`, `uuid` only.
+**cdmlib dependency budget:** `cstd`, `std`, `core`, `net`, `http`, `tls`, `fs`, `path`, `uuid` only.
 Never add `json`, `page`, `webview`, `process`, `environment`, or any CBI/UI module to
 `cdmlib/chemical.mod`. If a feature needs those, it belongs in the app.
+(`tls` is needed for direct HTTPS streams and `path` for cross-platform path handling in
+the download engine; neither pulls in UI or app-level modules.)
 
 The layering contract: **the app resolves everything user-visible (dirs, names, categories)
 before calling the library; the library only sees URL → dir → filename → bytes on disk.**
-See the comment in `src/api/Bridge.ch` ("Category routing … resolve here in the app").
+See the category routing in `CdmUi.submit_add` (app resolves dir/category before calling the library).
+
+**HTTP transport note:** cdmlib supports direct HTTP and HTTPS, and plain HTTP through an
+HTTP proxy. **HTTPS through a proxy is not supported** — TLS wrapped over an already
+established CONNECT tunnel is not exposed by the public TLS surface, so `CdHttp` returns a
+clear error instead of silently bypassing the proxy. Direct HTTPS works.
 
 ---
 
@@ -35,7 +43,7 @@ See the comment in `src/api/Bridge.ch` ("Category routing … resolve here in th
 
 | Skill | Load when… |
 |---|---|
-| `cdm_bridge_ui` | Adding/using bridge methods, wire format, CdmApp UI patterns, theme, GUI lifecycle |
+| `cdm_bridge_ui` | **LEGACY** — described the removed webview bridge. The bridge is gone; read it only to understand old UI features. Native UI work uses the Chemical UI docs (`lang/docs/ui/`) |
 | `cdm_app_core` | Settings/config.txt, categories, validation, JsonBuild, Formatters |
 | `cdm_cli` | CLI flags, headless mode, batch files, main() dispatch order |
 | `cdm_containers` | Container/card_type items (YouTube job cards), parent/child nesting, card dispatch |
@@ -67,15 +75,14 @@ cdm/
 │   └── tests/              #   unit (pure fns), feature (queue ops), integration (loopback server)
 ├── src/
 │   ├── Main.ch             # main(): --test dispatch → test_runner; GUI vs headless; run_gui()
-│   ├── api/Bridge.ch       # bridge_call(): every JS→native method lives here (state/add/pause/…)
 │   ├── core/
 │   │   ├── Cli.ch          # CliOptions, parse_cli, run_headless (batch URLs, prints progress)
 │   │   ├── Categories.ch   # Category enum, extension→category, categorize_path
 │   │   ├── Settings.ch     # CdmSettings, config.txt read/write, queue.txt save/restore,
-│   │   │                   # apply_settings_to_dm (app→lib bridge for settings)
+│   │   │                   # apply_settings_to_dm, settings_json (app→lib bridge)
 │   │   ├── Validation.ch   # ValidationError + validate_url/max_concurrent/… (single truth)
 │   │   ├── ErrorCodes.ch   # CdmErrorCode enum + CdmError {code,message}
-│   │   ├── JsonBuild.ch    # json_escape/json_string/item_to_json (manual string building)
+│   │   ├── JsonBuild.ch    # json_escape/json_string/item_to_json/state_json
 │   │   ├── Formatters.ch   # format_bytes/speed/eta/state/category
 │   │   ├── Storage.ch      # LEGACY json state file — superseded by Settings.ch queue.txt (dead)
 │   │   ├── YtTools.ch      # yt-dlp/ffmpeg install/status/paths; tool downloads via own engine
@@ -83,9 +90,12 @@ cdm/
 │   │   └── YtDownloader.ch # YtDownload lifecycle tracker, yt-dlp progress parsing,
 │   │                       #   build_ytdlp_playlist_args, ffmpeg_merge, URL detection
 │   └── ui/
-│       ├── CdmApp.ch       # ONE big #universal component: all dialogs, filters, list rendering
-│       └── CdmTheme.ch     # ~750 lines of CSS appended via page.append_css_view
-└── tests/                  # app-level @test suite (cli/format/json/proc/queue/segments/settings/yt)
+│       ├── CdmApp.ch       # CdmUi Application model: commands, update, add/settings/toast logic
+│       ├── CdmViews.ch     # native view tree: sidebar, toolbar, queue rows, dialogs, toast
+│       ├── CdmYtUi.ch      # YouTube + Tools dialog model logic (info projection, polling,
+│       │                   #   playlist selection, tool install) and model-owned Yt*View PODs
+│       └── CdmYtViews.ch   # YouTube/Tools dialogs and the collapsible playlist card
+└── tests/                  # app-level @test suite (cli/format/json/http/persist/proc/queue/segments/settings/tools/yt/ui)
 ```
 
 Build outputs land in `build/` and `bin/` (gitignored).
@@ -111,7 +121,9 @@ Direct compile (what run.sh does):
 ./bin/cdm --test        # run the suite as the runner's child processes expect
 ```
 
-Compiler discovery: `../../..​/cmake-build-debug/TCCCompiler` (falls back to `out/build`).
+Compiler discovery (run.sh): `$CHEMICAL_ROOT` when set, else the historical
+`../../../cmake-build-debug`, `../../../Chemical/chemical`, `$HOME/work/Chemical/chemical`
+or `/home/wakaztahir/work/Chemical/chemical`, each falling back to `out/build`.
 Rebuild the compiler first if you changed C++ sources (`./scripts/build.sh --tcc`).
 
 CLI surface of the built app: `cdm <url>...`, `--file batch.txt`, `-d dir -o name`,
@@ -180,39 +192,53 @@ Key functions (namespace `cdm`): `DownloadManager()`, `add_task`, `add_task_ex`,
 
 ## App architecture
 
-### JS ⇄ native bridge (no HTTP server!)
+### Native UI (`ui` + `ui_kit`, hosted by `ui_host`)
 
-GUI = WebKitGTK webview (`webview::create/load_html/webview_run`) showing SSR'd HTML.
-JS calls `window.webview_bridge.call(method, argsJson)` → Promise<string JSON>, wired via
-`webview::webview_bind` to `bridge_call(dmp, method, args)` in `src/api/Bridge.ch`.
+The GUI is a Chemical `Application` rendered by the native GTK host
+(`ui_host::run_titled` → `ui_native`). There is **no webview, no HTML, no CSS and no JS
+bridge**. The app talks to the download engine directly.
 
-Methods: `state`, `add`, `pause`, `resume`, `cancel`, `remove`, `remove_file`, `retry`,
-`restart`, `edit`, `change_url`, `settings_get`, `settings_set`, `open_file`,
-`show_in_folder`, `yt_status`, `yt_install`, `yt_info`, `yt_download`,
-`yt_download_playlist`.
+- `src/ui/CdmApp.ch` defines `CdmUi` (`@direct_init`, `@make func make(dm, settings)`),
+  holding `dm : *mut DownloadManager`, a `CdmSettings` copy, the queue snapshot
+  (`items`), the permanent item-id → slot table, filter/search/sort state, dialog form
+  fields, the toast, and the theme flag. It implements `ui::Application`
+  (`on_start`/`view`/`update`/`paint`/`on_close`).
+- `src/ui/CdmViews.ch` builds the view tree from `CdmUi` with `ui_kit` components only
+  (no raw hex/px in chrome): header toolbar, `sidebar` filters + category counts,
+  `search_field` + sort `segmented_control`, scrollable queue list of cards, status bar,
+  Add/Settings dialogs, and a toast host.
+- **Commands, not callbacks:** interactive nodes carry `CommandId`s. `update` dispatches
+  them through `handle_command`. Per-item actions are encoded as
+  `CMD_ITEM_BASE + slot * ACTION_STRIDE + action`, where the slot is a permanent
+  per-item-id number, so a command stays valid when the queue reorders and can never
+  hit a different item (slots are never reused). Actions: pause/resume/cancel/retry/
+  restart/remove/open/folder/edit/change-url/menu (stride 16). Filters, sort, category,
+  dialog open/submit/cancel and theme have fixed `CMD_*` constants.
+- **Controlled text fields:** dialog inputs are driven by the model. On `Focus` the app
+  calls `ctx.begin_edit(text_input_edit_key(key), value, …)`; on `TextInput`/`KeyDown` it
+  reads the value back with `ctx.text_state(text_input_edit_key(key))`.
+- **Thread safety:** the manager is only ever read through `snapshot_into` (which locks
+  `items_mutex`); mutations go through the same public queue API the CLI uses.
+- **Polling / liveness:** `update` polls on `EventKind.Frame` (`ctx.now_ms`-throttled:
+  queue 1 s, YouTube/Tools 250 ms) and after every action. The host is event-driven and
+  emits `EventKind.Frame` only when a frame is requested: while async work is in flight
+  the app calls **`ctx.request_frame()`** (one-shot wake, coalesced) on every frame and
+  stops requesting once idle. `ctx.request_view()` only invalidates the view and does
+  NOT schedule another frame. While a download is active the view takes one fresh
+  `snapshot_into` per redraw (active rows render an animated spinner); when idle it
+  reuses the polled snapshot instead of deep-copying the queue on every draw.
 
-Response shape: `{"ok":true,...}` / `{"ok":false,"error":"..."}`; `state` returns
-`{"download_dir","max_concurrent","version","items":[item_to_json...]}`.
-Gotcha: the bridge JS wraps bodies as `{id, method, params:[body]}` so `args` may arrive
-array-wrapped — always funnel field extraction through `json_field/json_int_field/
-json_bool_field`, which call `resolve_bridge_args` first.
-
-Item JSON fields (JsonBuild.item_to_json): id,url,filename,display_name,dir,state(name),
-error,total_bytes,downloaded_bytes,speed_bytes_per_sec,priority,max_segments,
-speed_limit_kbps,duplicate_suffix,category(name),percent,eta,retry_count,was_interrupted
-and optional raw `segments` array (pre-serialized by `snapshot_segments_json`).
-
-Blocking bridge methods (`yt_info`, `yt_download`) run yt-dlp in **background threads**
-(`src/core/YtAsync.ch`) via `process::execute` (fork-safe), so the GTK thread stays
-responsive; the UI pre-wraps calls in `setTimeout(...,50)` so the dialog paints first and
-polls `yt_info_poll` until the background thread sets `done`.
+Blocking yt-dlp work still runs in background threads (`src/core/YtAsync.ch`) via
+`process::execute` (fork-safe), never on the UI thread.
 
 ### GUI flow (`Main.ch run_gui`)
 
-HtmlPage SSR (`defaultPrepare/defaultUniversalSetup/injectDefaultComponentsTheme` +
-`CdmTheme(&mut page)` + `#html { <CdmApp /> }`) → create webview 1080x720 → bind bridge →
-load_html → show/run/destroy → `shutdown` then `save_queue`.
-Before opening the window: load settings → apply to manager → restore queue.
+`main` detects `--ui-*` host flags (`--ui-headless`, `--ui-debug-port=`, `--ui-width=`,
+`--ui-height=`) and routes straight to `run_gui` (otherwise `parse_cli` decides GUI vs
+headless). `run_gui` loads settings → applies them to the manager → creates dirs → sets
+`progress_file_path` → `restore_queue` → `restore_progress` → `poll_auto_resume` →
+`start_pending` → `refresh_stale_yt_links` → constructs `CdmUi` → `run_titled` →
+`shutdown` → `save_queue`.
 
 ### Persistence (all app-side, `$HOME/.chemicaldm/`)
 
@@ -220,9 +246,9 @@ Before opening the window: load settings → apply to manager → restore queue.
   `maxSegments:`, `speedLimit:`, `enableResume:`, `allowSegments:`, `duplicateAction:`,
   `autoResumeFailed:`, `maxRetries:`, `retryDelayMs:`, `category*:` overrides, …).
   Parsed/written manually in Settings.ch; keys matched via fnv1 hash switch.
-- `queue.txt` — header `#cdm-queue-v2`, tab-separated rows:
+- `queue.txt` — header `#cdm-queue-v1`, tab-separated rows:
   `url\tid\tdir\tcategory\tdownloaded\ttotal\tinterrupted\tstate`.
-  Legacy `#cdm-queue-v1` rows (without progress fields) are still accepted.
+  Older rows without the progress fields (e.g. `url\tid\tdir`) are still accepted.
   `restore_queue` inserts items directly (bypassing `add_task_ex_id`) to preserve the
   saved state and avoid triggering `start_pending` per item.
   Written atomically (tmp + rename) on clean shutdown only.
@@ -240,7 +266,7 @@ Before opening the window: load settings → apply to manager → restore queue.
   `g_tool_dl_status/g_tool_dl_task_id` in YtTools.ch; `yt_status` polls the manager
   snapshot, chmod +x on completion, removes the task from the queue afterwards.
 - Availability checks deliberately avoid spawning a process (`fork()`/`exec` in the
-  multi-threaded WebKitGTK process can deadlock) — `find_binary` stats fixed paths
+  multi-threaded GTK UI process can deadlock) — `find_binary` stats fixed paths
   instead. Version queries also skipped in status polling for this reason.
 - **Actual yt-dlp/ffmpeg execution (`src/core/YtAsync.ch`) MUST use `process::execute`,
   never raw `popen()`.** `process::execute` is fork-safe (the child does only
@@ -248,8 +274,8 @@ Before opening the window: load settings → apply to manager → restore queue.
   so it cannot deadlock the multithreaded GUI. Raw `popen()`/`fork()` here was the root
   cause of the "stuck at fetching the info" bug: the info thread forked while another
   thread held a lock, the child blocked forever, `done` never became true, and the
-  spinner never cleared. `open_file`/`show_in_folder` in `Bridge.ch` were also migrated to
-  `process::execute` for the same reason.
+  spinner never cleared. The native UI's Open/Folder actions also use `process::execute`
+  for the same reason.
 - **`find_binary` scans `$PATH`** (split on `:` POSIX / `;` Windows) *in addition to* a
   short hardcoded list (`/usr/bin`, `/usr/local/bin`, `/usr/bin/local`, `~/.local/bin`,
   `/opt/homebrew/bin` on macOS, `/snap/bin`, `$CDM_TOOLS_DIR`). A tool installed in any
@@ -273,24 +299,78 @@ Before opening the window: load settings → apply to manager → restore queue.
 - Downloads shell out to `yt-dlp -f <fmt> -o "<dir>/%(title)s.%(ext)s"`; ffmpeg presence
   adds `--merge-output-format mp4`.
 
-### UI (`src/ui/CdmApp.ch`)
+### UI files (`src/ui/`)
 
-Single `#universal` component (~960 lines): toolbar, filter/search/sort bar, queue list
-with per-segment progress bars fed from `segments` JSON, context menu, Add/Edit dialogs,
-Settings dialog, Change-URL dialog, YouTube dialog (formats + playlist entry selection +
-quality chips), tool installer with progress polling, toasts.
-Polls `state` every 1000 ms via `setInterval`. State strings are the human names
-("Downloading" etc.) produced by `format_state` — match on those, not ints.
-Theme classes all prefixed `cdm-*`; base tokens come from shadcn-style variables
-(`hsl(var(--primary))` etc.) injected by `page.injectDefaultComponentsTheme()`.
+- `CdmApp.ch` (1917 lines): the `CdmUi` model and `Application` impl. Commands,
+  `update` (focus/edit sync, keyboard shortcuts, command dispatch, Frame polling),
+  `poll`/`assign_slots`/`compute_order`, add/edit/change-url/settings dialog logic,
+  per-item actions, destructive-action confirmations
+  (`confirm_open`/`confirm_kind`/`confirm_slot`; Remove, Restart, Remove file from
+  disk and Clear finished only execute from `perform_confirm`), toast, theme toggle.
+  It also owns the non-blocking native `ui_native::GtkFileDialog` used by the
+  Settings folder/export/import buttons (`begin_file_pick` → polled on Frame →
+  `apply_picked_path`), with the file I/O split into `export_settings_to` /
+  `import_settings_from` so tests can round-trip temp paths without GTK.
+  Each item id gets a permanent numeric
+  **slot**; commands are `CMD_ITEM_BASE + slot * ACTION_STRIDE + action` and row
+  keys use the slot, so identities never collide and slots are never reused.
+- `CdmViews.ch` (968 lines): the view tree. `build_view` reuses the ~1 s polled
+  snapshot when idle and takes a live snapshot per frame only while a download is
+  active (so progress stays live while the spinner animation redraws). Rows use
+  `progress_bar`, `badge`, `spinner`, action buttons and a per-row `menu` (anchored
+  to the row's ⋮ button, including "Remove file from disk" for stopped items)
+  plus one thin bar per engine segment when
+  `segments_json` holds more than one range; the search bar carries a
+  "Clear finished" bulk action. Dialogs use `dialog`/`confirm_dialog`/
+  `form_field`/`form_section` components (Add, Edit, Change URL, a
+  destructive-action confirmation, and Settings with General / Categories /
+  Network / Limits / Files / Automation / Post-processing / YouTube / Backup
+  sections). On Linux the download-folder, temporary-folder and move-completed
+  fields render `field_browse_view` (field + native "Browse…" button); the
+  Backup section offers Export…/Import… and an inline notice/error line.
+  The sidebar is composed locally
+  (`side_row`/`side_heading`) instead of using ui_kit's `sidebar`, because that
+  component only scrolls when text scale > 1.25 or host scale > 1; the local
+  list is always inside a vertical scroll so every filter/category stays
+  reachable at any scale and window height.
+- `CdmYtUi.ch` / `CdmYtViews.ch`: the YouTube dialog (URL + Fetch info, spinner,
+  cancel, title/duration/playlist meta, selectable video/audio format rows,
+  min/max quality chips, playlist entries with per-entry selection and
+  Select/Deselect all, retries, auto-merge/delete-separate switches, start/cancel
+  download with progress) and the Tools dialog (yt-dlp/ffmpeg availability,
+  resolved path, version, install/update with progress, `both_ready`). The
+  YouTube dialog polls `poll_async_info` / `poll_async_download` /
+  `poll_async_playlist_download` on Frame (250 ms throttle) while busy and keeps
+  calling `ctx.request_frame()` until the operation finishes; `CMD_YT_INFO`/`CMD_TOOLS_INFO` open the dialogs. The queue renders
+  `ITEM_TYPE_PLAYLIST` items as a collapsible playlist card backed by
+  `poll_async_playlist_download` (per-video title/state/progress/merge status,
+  retry + open-file), with a card-level ⋮ menu (Open folder / Restart / Remove;
+  the destructive entries use the same confirmation flow as rows).
+  **Ownership:** `YtVideoInfo`/`YtPlaylistInfo` have no
+  `copy()`, so they are parsed as locals and immediately projected into
+  model-owned fields (`YtEntryView`, `YtPlVideoView`, `vector<YtFormat>` via
+  `YtFormat.copy()`, strings via `.copy()`); no parsed info struct is ever stored
+  in `CdmUi`.
+- **Frame-driven redraw model:** the GTK host is event-driven and emits
+  `EventKind.Frame` only when something requested a frame. `update` polls the
+  queue at most once per second on Frame events, and `view` must stay correct on
+  every redraw even without a preceding update. Animation (spinner, toast
+  fade-out) is what keeps the host drawing; anything time-based (toast expiry)
+  is therefore evaluated in `view` as well as retired in `update`.
 
-Global JS error capture: `<ErrorOverlay />` (from the shared `components` library,
-`lang/libs/components/src/ErrorOverlay.ch`) is mounted at the root. It installs
-`window.onerror` / `error` / `unhandledrejection` handlers on client mount and shows a
-modal with the full message + stack trace and a "Copy report" button, so runtime JS
-errors are visible instead of silently swallowed. It also exposes `window.__reportError(msg,
-stack?)`; bridge consumers that swallow errors (e.g. `refreshTools`/`installTool`) call it so
-a parse/transport failure surfaces in the overlay rather than leaving the UI on a stale state.
+State names shown to the user come from `format_state` (e.g. "Downloading"); the UI
+matches on the integer `STATE_*` constants for logic. Theming comes from the `ui`
+`Theme` (Light/Dark/HighContrast via `ctx.set_theme_mode`), not app CSS.
+
+### Settings coverage
+
+Every `CdmSettings` field that is meaningful in the GUI has a native control, and
+each control's value is validated in `submit_settings`, saved by `save_settings`
+and applied by `apply_settings_to_dm`. Deliberately not exposed (CLI/config only):
+`categories` (the CLI `--categories` list), `auto_start`, `quiet`, and the legacy
+`network_timeout` (the engine only reads `connect_timeout`). `load_settings`
+parses every key `save_settings` writes, so a value changed in the UI survives a
+restart instead of silently reverting to its default.
 
 ---
 
@@ -306,21 +386,43 @@ and `source "tests" if test` in both modules).
 ./run.sh --test                                  # build + run everything
 ```
 
-Suites:
-- `cdmlib/tests/unit_tests.ch` (15) — pure parsers/formatters, no network.
-- `cdmlib/tests/feature_tests.ch` (8) — queue ops against a real DownloadManager.
-- `cdmlib/tests/integration_tests.ch` (14) — spins a local threaded HTTP server with
-  Range support (port 3009) in-process; exercises real downloads, segmentation, resume,
-  throttling. Downloads go to temp dirs.
- - `tests/*.ch` (app-level) — bridge(22), cli(5), format(6), json(6), persist(12), proc(1),
-   queue(15), segment(11), settings(8), yt(45; mostly offline logic around yt-dlp args/parsing),
-   http(3; real downloads against a python Range server — see below),
-    tools(11; yt-dlp/ffmpeg availability + status-JSON reporting, PATH scanning, stale-duplicate
-    cleanup — see below).
-     Plus `cdmlib/tests/*` (unit/feature/integration/behavior). `./run.sh --test` runs the
-     app suite; it currently passes end-to-end (~158 tests).
+Suites (232 tests total as of 2026-12-20; the runner prints the live count):
+- cdmlib (48): `cdmlib/tests/unit_tests.ch` (11) pure parsers/formatters, no network;
+  `feature_tests.ch` (9) queue ops against a real DownloadManager, including add-time
+  segment/speed overrides applied before scheduling; `integration_tests.ch` (13) an
+  in-process threaded HTTP server with Range support exercising real downloads,
+  segmentation, resume, throttling, chunked framing, read-retry promptness and trailer
+  truncation; `behavior_tests.ch` (15) end-to-end user flows (pause/resume, cancel,
+  shutdown+auto-resume, redirects, dropped connections, segmented assembly, stress).
+- app-level (184): `tests/cli_tests.ch` (5), `format_tests.ch` (6), `json_tests.ch` (6),
+  `persist_tests.ch` (23 queue/progress/yt_links roundtrips), `proc_test.ch` (1),
+  `queue_tests.ch` (15), `segment_tests.ch` (11), `settings_tests.ch` (14),
+  `tools_tests.ch` (12 yt-dlp/ffmpeg availability + status-JSON reporting, PATH
+  scanning, stale-duplicate cleanup), `yt_tests.ch` (55 mostly-offline yt-dlp
+  args/parsing, format building, merge-terminal state), `http_tests.ch` (3 real
+  downloads against the python Range server),
+  and `ui_tests.ch` (33 native UI tests through the `ui_test` harness).
+- `tests/ui_tests.ch` drives the real `CdmUi` Application through the production
+  view → reconcile → layout → semantics pipeline (`make_harness`, `h.click`,
+  `h.type_text`, `h.command`, `h.assert_semantics`, `h.audit`, `h.screenshot`): add
+  dialog validation/submit, per-item pause/resume/cancel/retry/remove, sidebar
+  filter/category/search, settings open/validate/save, theme toggle, toast expiry,
+  queue rows tracking the manager snapshot, the row overflow menu, edit and
+  change-URL dialogs, per-segment bars, and the advanced settings sections,
+  destructive-action confirmations (cancel keeps the item, confirm executes) for
+  Remove, Restart and Remove file from disk, the Clear finished bulk action, a
+  full settings save that checks every newly exposed field against both the
+  model and a `load_settings` disk round-trip, and switch clicks, the playlist
+  card's overflow menu (remove/restart confirmations), a settings
+  export→import round-trip through temp paths (no real dialog), and the
+  in-memory settings serializer's scheduler fields, plus pure-model tests for
+  `compute_order` (filter/search/sort) and slot assignment. Requires
+  `import ui_test if test` in `chemical.mod`.
+- The old `tests/bridge_tests.ch` (webview JS bridge) is gone with the bridge; its
+  behaviours are re-covered natively by `ui_tests.ch`, `persist_tests.ch` and
+  `tools_tests.ch`.
 
- Tool-status reporting tests (`tests/tools_tests.ch`, 10): these verify that the
+ Tool-status reporting tests (10 of the 12 in `tests/tools_tests.ch`): these verify that the
  "checking whether yt-dlp/ffmpeg is installed" logic reports correctly and never lies:
  - `CDM_tools_dir_respects_env` — `CDM_TOOLS_DIR` (or `HOME`) redirects where the binary is
    looked up; availability flips when a fake binary is placed/removed at that path.
@@ -343,11 +445,11 @@ Suites:
    pointing `CDM_TOOLS_DIR` at an empty temp dir and `PATH` at a temp dir holding the fake binary.
  - `CDM_tools_resolved_path_uses_discovered` — `ytdlp_resolved_path()` returns the discovered
    `$PATH` location (not just the bare `"yt-dlp"`), and falls back to the bare name when absent.
- The live "downloading"/"error" progress-reporting path is covered separately by
- `CDM_BR_tool_download_progress` in `bridge_tests.ch` (drives a real redirected install).
+ The live "downloading"/"error" progress-reporting path is exercised by the
+ http/download suites; the old bridge-driven install test was removed with the bridge.
 
 
-Persistence tests (`tests/persist_tests.ch`, 12): these verify that queue state,
+Persistence tests (`tests/persist_tests.ch`, 23): these verify that queue state,
 progress, and the queue/progress file interaction survive save/restore roundtrips:
 - `CDM_persist_state_queued_survives` / `paused_survives` / `interrupted_survives` —
   each state (QUEUED, PAUSED, FAILED+interrupted) roundtrips through save_queue→restore_queue.
@@ -378,11 +480,11 @@ serialization in JsonBuild tests; keep integration tests hermetic (loopback only
 
 ---
 
-## Current state: builds clean, tests pass
+## Current state: builds clean, all suites pass (232/232)
 
 The "opaque category tag" refactor is **done** (Option A). `DownloadItem.category` is a plain
 `int` (0=Other, 1=Documents, 2=Programs, 3=Video, 4=Music, 5=Compressed). `add_task_ex` and
-`add_task_ex_id` take an `int category`; the app routes categories (Bridge → `categorize_path`
+`add_task_ex_id` take an `int category`; the app routes categories (CdmApp → `categorize_path`
 /`category_dir`; CLI `--category`/`--categories` → `cli_route`), and `Settings.save_queue` /
 `restore_queue` persist + restore `id`, `dir`, and `category` on disk. `cdmlib` stays minimal
 (no `Category` enum, no `resolve_destination_dir`).
@@ -391,7 +493,7 @@ Build & verify:
 
 ```bash
 ./run.sh --build   # whole app (TCC backend)
-./run.sh --test    # builds + runs the app test suite (currently all pass)
+./run.sh --test    # builds + runs all suites (232 tests)
 ```
 
 Also note these intentional-but-dead leftovers (candidates for cleanup, don't "fix"
@@ -417,37 +519,21 @@ Project-specific ones:
 - Returning struct-by-value with string members can trigger TCC compound-expression
   double-free — hence `check_tools_status_json` builds JSON directly instead of returning
   `ToolInfo` (documented inline in YtTools.ch).
-- The Tools tab's "checking..." status (`ytTools` signal in `CdmApp.ch`) must never stay
-  stuck: `refreshTools()` now (a) seeds a safe fallback immediately so a thrown/slow bridge
-  call can't leave `ytTools` null, and (b) is invoked on mount (alongside `refresh`/
-  `refreshSettings`). `asyncBridge`'s `.catch` swallows bridge errors, so any caller that
-  must surface data should set its own fallback (as `refreshTools` does).
 - **Manual JSON building: wrap every string value with `json_string()` EXACTLY ONCE.**
   `json_string()` (in `JsonBuild.ch`) already adds the surrounding quotes, so the field
   prefix must be `"\"key\":"` (NO trailing `\"`) and you append `json_string(value)`
-  directly. Adding a manual leading/trailing `"` too produced `""yt-dlp""` — **invalid
-  JSON** — which the webview framework's `JSON.parse(result)` then rejected with
-  "Failed to parse binding result as JSON". That rejection was the real
-  "yt-dlp/ffmpeg show Not Installed even though they ARE installed" bug: `check_tools_status_json`
-  returned unparseable JSON, so the bridge promise rejected and the Tools tab stayed on the
-  stale fallback. Use the `json_kv`/`json_kv_raw` helpers (which wrap with `json_string`)
-  instead of hand-concatenating quotes. Regression test: `CDM_tools_status_json_parseable`.
-- **Bridge results are ALREADY parsed objects, not strings.** The webview framework
-  resolves `window.webview_bridge.call(...)` with a JS object (every `asyncBridge` consumer
-  reads `d.items`/`d.x` directly). Do NOT `JSON.parse()` a bridge result — parsing an
-  already-parsed object throws `SyntaxError`, and a silent `catch` leaves the UI stuck on a
-  stale fallback. Guard with `typeof res === "string" ? JSON.parse(res) : res` if unsure.
-  (Skill `cdm_bridge_ui` documents the full bridge method list and UI patterns.)
+  directly. Use the `json_kv`/`json_kv_raw` helpers instead of hand-concatenating quotes.
+  Regression test: `CDM_tools_status_json_parseable`.
 - Uninitialized locals need `unsafe var x : T` (e.g. stream buffers, argv arrays).
 - Strings: no `+`; use `append_view/append_string(&s)/append(char)`. Never append a moved
   string; copy explicitly with `.copy()` when both sides stay alive.
 - Debug tracing is deliberate: `fprintf(stderr, "[CDM] ...")` throughout Engine/
-  DownloadManager/YtTools. Keep prefixes consistent (`[CDM]`, `[CDM-BRIDGE]`,
-  `[CDM-POLL]`, `[CDM-JS]` in browser console) when adding logs.
+  DownloadManager/YtTools. Keep prefixes consistent (`[CDM]`, `[CDM-UI]`, `[CDM-POLL]`)
+  when adding logs.
 - `comptime_fnv1_hash("literal")` + `fnv1_hash(arg)` switch is the idiomatic
-  string-dispatch pattern here (CLI flags, settings keys, bridge methods).
+  string-dispatch pattern here (CLI flags, settings keys, UI commands).
 - Windows/macOS paths exist as `comptime if(def.windows/macos)` branches (tool URLs,
-  binary names); Linux is the primary dev/test platform (GTK webview, xdg-open).
+  binary names); Linux is the primary dev/test platform (GTK native UI, xdg-open).
 - `if` requires `else`; no bare ifs. No `defer`. Every `switch` on variants must cover all
   cases or provide `default`.
 
@@ -465,9 +551,10 @@ downloads + ffmpeg merges. Decisions that are easy to break:
   `dm : *mut DownloadManager`, `items_total/items_done`, `max_retries`, etc. The background
   thread `playlist_thread_entry` extracts entries with `yt-dlp --flat-playlist --print
   "%(url)s|||%(title)s|||%(duration)s"`, pushes a `YtPlItem` per line, and calls
-  `do_item_download(&raw mut item.dl)` for each. After queuing, it loops until every item's
-  `merge_status` is `merged` or `failed` (do NOT cancel mid-loop on `running=false`; the loop
-  keys off `merge_status`, not `g_async_pl.running`).
+  `do_item_download(&raw mut item.dl)` for each. After queuing, it loops until every item is
+  terminal (`merge_status` in `merged`/`failed`/`skipped`/`cancelled`, or the DM task is
+  terminal when no merge is needed) and exits promptly when `g_async_pl.running` goes false
+  (cancel). The item pointer list is copied under `g_async_pl.mu` on every read.
 - **One monitor thread per item**: `maybe_start_merge_monitor(dl)` spawns `merge_monitor_entry`
   which `snapshot(dm)`-polls the video+audio task ids, runs `ffmpeg_merge_files`, and on
   link/merge failure calls `requeue_item(dl)` (which `change_url` re-queues the DM tasks with
@@ -479,9 +566,16 @@ downloads + ffmpeg merges. Decisions that are easy to break:
   and matches the per-video/audio segmented bars by `video_task_id`/`audio_task_id` against the
   DM `state` (`items`).
 - **Cross-session link refresh**: resolved direct URLs expire. `g_yt_links : *mut vector<YtLinkRecord>`
-  (heap, allocated with `new`, NOT a constructor call) persists `video_id/audio_id/youtube_url/format/...`
+  (heap, allocated with `new`, NOT a constructor call) is used directly
+  (`g_yt_links.size()`, `.push_back`) **under `g_yt_links_mu`** (a `@never_destructed`
+  zeroed lock wrapper): download threads append records while the UI thread
+  saves/loads/refreshes them, and `refresh_stale_yt_links` copies one record's fields
+  under the lock before doing network work. The old local-alias workaround for the
+  TCC global-pointer-receiver bug is gone now that Chemical 27d138026 is fixed.
+  `yt_links_ensure()` stays as the test-facing handle (single-threaded callers only).
+  It persists `video_id/audio_id/youtube_url/format/...`
   to `~/.chemicaldm/yt_links.txt`. `refresh_stale_yt_links(&raw mut dm)` is called at launch
-  (in `src/core/Main.ch` after `restore_queue`) and re-queues any stale links. Keep this call.
+  (in `src/Main.ch` after `restore_queue`) and re-queues any stale links. Keep this call.
 - **UI hides the child items**: the playlist's individual video/audio `DownloadItem`s are real
   DM tasks, but the main queue list must NOT show them as separate cards (the playlist card is
   enough). Children are tagged `card_type = ITEM_TYPE_YT_CHILD` + `parent_id`, and the UI filters
@@ -499,7 +593,7 @@ The persistence layer has two files — `queue.txt` (the queue) and `progress.tx
 recovery) — both written atomically (tmp + rename) to survive crashes mid-write.
 
 **`queue.txt`** (app-side, `Settings.ch`):
-- Header `#cdm-queue-v2` (v1 still accepted for backward compat).
+- Header `#cdm-queue-v1` (older rows without the progress fields are still accepted).
 - Tab-separated: `url \t id \t dir \t category \t downloaded \t total \t interrupted \t state`.
 - Only saved on **clean shutdown** (`save_queue` in `Main.ch` run_gui cleanup).
 - DONE items are skipped (nothing to resume).
@@ -526,8 +620,12 @@ recovery) — both written atomically (tmp + rename) to survive crashes mid-writ
 dm.progress_file_path = cdm::progress_file()   // must be before start_pending
 restore_queue(&mut dm)                          // load items from queue.txt
 restore_progress(&mut dm, progress_file())      // overlay crash recovery data
+poll_auto_resume(&mut dm)                        // re-queue interrupted items (also starts pending)
 start_pending(&mut dm)                          // kick off QUEUED items
 ```
+
+`restore_progress` leaves interrupted items FAILED + `was_interrupted`; without
+`poll_auto_resume` they would sit Failed forever instead of resuming.
 
 **Key design rule:** `restore_queue` does NOT call `start_pending` per item. This is
 intentional — workers must not start until all progress is applied, otherwise a download
@@ -599,16 +697,19 @@ These bit us and cost real debugging time — honor them:
    The parser breaks on the first non-digit character after digits start. Always use
    `parse_i64_from_view(string_view::make_view(&local_string))` with the substring stored
    in a named variable (not a temporary) so the view stays valid during the call.
-9. **Bridge `edit` must not hardcode defaults that overwrite existing values.**
-   The `edit_item` call in `bridge_call` receives the current category from the item
-   (read under lock) and only overrides it when the JS args explicitly include the field.
-   Hardcoding `0` for category silently reset it on every edit. Pattern: read the current
-   value first, then merge with incoming args (`cat >= 0 ? cat : current_cat`).
+9. **An `edit_item` caller must not hardcode defaults that overwrite existing values.**
+   Read the current category from the item first and only override it when the caller
+   explicitly provides the field. Hardcoding `0` for category silently reset it on every
+   edit. Pattern: read the current value, then merge with incoming values.
 10. **`save_queue` and `progress_file` writes MUST be atomic.** Use `fopen(tmp, "wb")` →
     `fwrite` → `fflush` → `fclose` → `rename(tmp, final)`. A crash during a non-atomic
     write corrupts the file, and on next restart `restore_queue` silently parses garbage,
     losing all items. The `.tmp` file must not exist after `rename()` succeeds.
-11. **Worker thread `download_entry` must NOT dereference `job.rt` after
+11. **Settings values may contain `:`.** `config.txt` is `key:value`, and the
+    value can be a URL, a proxy spec (`socks5://host:port`), an auth header or a
+    post-download command. Split the line on the FIRST colon, never the last
+    (the last-colon split silently truncated `ytProxy:socks5://x:1` to `1`).
+12. **Worker thread `download_entry` must NOT dereference `job.rt` after
     `run_download_task` returns.** The manager may detach+delete the runtime the moment
     the download finishes. Capture `job.rt.manager` before the call and use only that
     pointer afterward.
@@ -617,12 +718,12 @@ These bit us and cost real debugging time — honor them:
 
 | Task | File(s) |
 |---|---|
-| New bridge method | `src/api/Bridge.ch` (`bridge_call`) + handler in `src/ui/CdmApp.ch` |
+| New UI action | `src/ui/CdmApp.ch` (`CMD_*` constant + `handle_command`) + control in `src/ui/CdmViews.ch` |
 | New queue operation | `cdmlib/src/DownloadManager.ch` (+ test in `cdmlib/tests/feature_tests.ch`) |
 | Engine/download behavior | `cdmlib/src/Engine.ch` (+ integration test) |
-| Setting persisted to disk | `src/core/Settings.ch` (struct + writer + loader) → expose in `apply_settings_to_dm`, `settings_json`/`settings_set` in Bridge, UI control in CdmApp |
+| Setting persisted to disk | `src/core/Settings.ch` (struct + writer + loader) → expose in `apply_settings_to_dm`, `settings_json`, UI control in `src/ui/CdmViews.ch`, dialog logic in `src/ui/CdmApp.ch` |
 | New category/folder mapping | `src/core/Categories.ch` (+ `validate_category_name` in Validation.ch) |
 | Human-readable text | `src/core/Formatters.ch` |
 | yt-dlp invocation / progress parsing / ffmpeg merge | `src/core/YtDownloader.ch` (+ `YtInfo.ch` for metadata, `YtTools.ch` for install/status) |
-| YouTube playlist (async fan-out, per-item `AsyncDlState`, poll `videos` array, retry/link-refresh, hide child cards) | `src/core/YtAsync.ch` (`g_async_pl`, `playlist_thread_entry`, `do_item_download`, `merge_monitor_entry`, `requeue_item`, `retry_playlist_item`, `playlist_item_output_path`, `poll_async_playlist_download`) + `yt_download_playlist*` handlers in `src/api/Bridge.ch` + playlist card / `card_type !== CARD_YT_CHILD` filter in `src/ui/CdmApp.ch` |
+| YouTube playlist (async fan-out, per-item `AsyncDlState`, poll `videos` array, retry/link-refresh, hide child cards) | `src/core/YtAsync.ch` (`g_async_pl`, `playlist_thread_entry`, `do_item_download`, `merge_monitor_entry`, `requeue_item`, `retry_playlist_item`, `playlist_item_output_path`, `poll_async_playlist_download`) + native UI wiring in `src/ui/CdmApp.ch`/`CdmViews.ch` (playlist card / `card_type !== CARD_YT_CHILD` filter) |
 | YouTube info parsing (playlist NDJSON vs single video) | `src/core/YtInfo.ch` (`parse_playlist_json` NDJSON-first, `YtPlaylistInfo.is_playlist`) + `get_async_info` playlist dispatch in `src/core/YtAsync.ch` |

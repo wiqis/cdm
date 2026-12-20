@@ -2,75 +2,99 @@
 
 using std::string;
 using std::string_view;
+using std::Option;
+using std::Result;
+
+// The bridge-era json_int_field helper is gone; the json module is the
+// current parser. This returns the raw number token for a top-level key so
+// the negative-number regressions below stay covered.
+func json_number_text(text : string_view, key : string_view) : string {
+    var parsed = json::parse_with_limit(text, 1048576)
+    if(parsed is Result.Err) { return string() } else {}
+    var Ok(root) = parsed else unsafe { unreachable }
+    if(root is JsonValue.Object) {
+        var Object(map) = root else unsafe { unreachable }
+        var k = key.to_string()
+        var vp = map.get(&k)
+        if(vp is Option.Some) {
+            var Some(v) = vp else unsafe { unreachable }
+            if(v is JsonValue.Number) {
+                var Number(n) = v else unsafe { unreachable }
+                return n.copy()
+            } else {}
+        } else {}
+    } else {}
+    return string()
+}
 
 @test
 public func CDM_expand_home(env : &mut TestEnv) {
     // ~ is expanded to $HOME.
-    var e1 = cdm::expand_home(string_view::make_no_len("~/Downloads"))
+    var e1 = cdm::expand_home(string_view::make("~/Downloads"))
     if(e1.size() <= 1) { env.error("expand_home should expand ~"); return }
-    if(e1.get(0) == '~') { env.error("~ should not remain"); return }
+    if(e1.at(0) == '~') { env.error("~ should not remain"); return }
 
     // Non-tilde path is returned as-is.
-    var e2 = cdm::expand_home(string_view::make_no_len("/tmp/out"))
+    var e2 = cdm::expand_home(string_view::make("/tmp/out"))
     if(!e2.equals_view("/tmp/out")) { env.error("non-tilde unchanged"); return }
 
     // Empty path.
-    var e3 = cdm::expand_home(string_view::make_no_len(""))
+    var e3 = cdm::expand_home(string_view::make(""))
     if(!e3.empty()) { env.error("empty -> empty"); return }
 
     // Just ~.
-    var e4 = cdm::expand_home(string_view::make_no_len("~"))
+    var e4 = cdm::expand_home(string_view::make("~"))
     if(e4.size() <= 1) { env.error("just ~ should expand"); return }
-    if(e4.get(0) == '~') { env.error("~ should not remain"); return }
+    if(e4.at(0) == '~') { env.error("~ should not remain"); return }
 }
 
 @test
 public func CDM_parse_bool(env : &mut TestEnv) {
-    var t = string::make_no_len("true")
+    var t = string::make("true")
     if(!cdm::parse_bool(&t)) { env.error("true"); return }
 
-    var f = string::make_no_len("false")
+    var f = string::make("false")
     if(cdm::parse_bool(&f)) { env.error("false"); return }
 
-    var one = string::make_no_len("1")
+    var one = string::make("1")
     if(!cdm::parse_bool(&one)) { env.error("1"); return }
 
-    var zero = string::make_no_len("0")
+    var zero = string::make("0")
     if(cdm::parse_bool(&zero)) { env.error("0"); return }
 
-    var yes = string::make_no_len("yes")
+    var yes = string::make("yes")
     if(!cdm::parse_bool(&yes)) { env.error("yes"); return }
 
-    var no = string::make_no_len("no")
+    var no = string::make("no")
     if(cdm::parse_bool(&no)) { env.error("no"); return }
 
-    var garbage = string::make_no_len("abc")
+    var garbage = string::make("abc")
     if(cdm::parse_bool(&garbage)) { env.error("garbage"); return }
 }
 
 @test
 public func CDM_parse_int_opt(env : &mut TestEnv) {
-    var p1 = string::make_no_len("123")
+    var p1 = string::make("123")
     var v1 = cdm::parse_int_opt(p1.data())
     if(v1 != 123) { env.error("123"); return }
 
-    var p2 = string::make_no_len("0")
+    var p2 = string::make("0")
     var v2 = cdm::parse_int_opt(p2.data())
     if(v2 != 0) { env.error("0"); return }
 
-    var p3 = string::make_no_len("-1")
+    var p3 = string::make("-1")
     var v3 = cdm::parse_int_opt(p3.data())
     if(v3 != -1) { env.error("-1"); return }
 
-    var p4 = string::make_no_len("abc")
+    var p4 = string::make("abc")
     var v4 = cdm::parse_int_opt(p4.data())
     if(v4 != -1) { env.error("non-number"); return }
 
-    var p5 = string::make_no_len("12.5")
+    var p5 = string::make("12.5")
     var v5 = cdm::parse_int_opt(p5.data())
     if(v5 != -1) { env.error("decimal"); return }
 
-    var p6 = string::make_no_len("")
+    var p6 = string::make("")
     var v6 = cdm::parse_int_opt(p6.data())
     if(v6 != -1) { env.error("empty"); return }
 }
@@ -109,7 +133,7 @@ public func CDM_retry_policy_zero(env : &mut TestEnv) {
 public func CDM_settings_persistence(env : &mut TestEnv) {
     // Create a settings, serialize, parse back.
     var s = cdm::CdmSettings()
-    s.download_dir = string::make_no_len("/tmp/test_cdm")
+    s.download_dir = string::make("/tmp/test_cdm")
     s.max_concurrent = 5
     s.max_segments = 8
     s.speed_limit_kbps = 500
@@ -123,10 +147,10 @@ public func CDM_settings_persistence(env : &mut TestEnv) {
 
     var serialized = cdm::save_settings_to_string(&s)
     // Verify key fields are present.
-    if(serialized.find("downloadFolder") == std::NPOS) { env.error("missing downloadFolder"); return }
-    if(serialized.find("parallelDownloads") == std::NPOS) { env.error("missing parallelDownloads"); return }
-    if(serialized.find("maxRetries") == std::NPOS) { env.error("missing maxRetries"); return }
-    if(serialized.find("retryDelayMs") == std::NPOS) { env.error("missing retryDelayMs"); return }
+    if(serialized.find_or_npos(string_view::make("downloadFolder")) == std::NPOS) { env.error("missing downloadFolder"); return }
+    if(serialized.find_or_npos(string_view::make("parallelDownloads")) == std::NPOS) { env.error("missing parallelDownloads"); return }
+    if(serialized.find_or_npos(string_view::make("maxRetries")) == std::NPOS) { env.error("missing maxRetries"); return }
+    if(serialized.find_or_npos(string_view::make("retryDelayMs")) == std::NPOS) { env.error("missing retryDelayMs"); return }
 
     // Parse back.
     var parsed = cdm::parse_settings_string(string_view::make_view(&serialized))
@@ -146,13 +170,17 @@ public func CDM_settings_persistence(env : &mut TestEnv) {
 @test
 public func CDM_settings_disk_roundtrip(env : &mut TestEnv) {
     // Isolate the config directory so the test doesn't touch the user's home.
-    var cfg_dir = string::make_no_len("/tmp/cdm_cfg_test_")
-    cfg_dir.append_string(&uuid::v4().to_string())
-    var set_res = environment::set(string_view::make_no_len("CDM_CONFIG_DIR"), string_view::make_view(&cfg_dir))
+    var cfg_dir = string::make("/tmp/cdm_cfg_test_")
+    var uuid_res = uuid::v4()
+    if(uuid_res is std::Result.Err) { env.error("uuid generation failed"); return } else {}
+    var Ok(uid) = uuid_res else unsafe { unreachable }
+    var uid_str = uid.to_string()
+    cfg_dir.append_string(&uid_str)
+    var set_res = unsafe { environment::set(string_view::make("CDM_CONFIG_DIR"), string_view::make_view(&cfg_dir)) }
     if(set_res is std::Result.Err) { env.error("cannot set CDM_CONFIG_DIR"); return }
 
     var s = cdm::CdmSettings()
-    s.download_dir = string::make_no_len("/home/me/Downloads")
+    s.download_dir = string::make("/home/me/Downloads")
     s.max_concurrent = 6
     s.max_segments = 9
     s.speed_limit_kbps = 750
@@ -182,7 +210,8 @@ public func CDM_settings_disk_roundtrip(env : &mut TestEnv) {
     if(loaded.retry_delay_ms != 1500) { env.error("disk retry_delay_ms"); return }
 
     // Clean up the test config directory.
-    fs::remove_dir_all_recursive(cfg_dir.data())
+    var cfg_path = path::PathBuf.from_view(cfg_dir.to_view())
+    var _rm = fs::remove_dir_all(&cfg_path.as_path())
 }
 
 @test
@@ -191,26 +220,26 @@ public func CDM_settings_json_advanced_fields(env : &mut TestEnv) {
     // Previously every advanced field prefix had an extra " producing ""value"".
     var dm = cdm::DownloadManager()
     dm.connect_timeout = 15
-    dm.auth_header = string::make_no_len("Bearer tok123")
-    dm.referer_header = string::make_no_len("https://ref.example.com")
-    dm.user_agent = string::make_no_len("TestAgent/1.0")
-    dm.cookie_file = string::make_no_len("/tmp/cookies.txt")
+    dm.auth_header = string::make("Bearer tok123")
+    dm.referer_header = string::make("https://ref.example.com")
+    dm.user_agent = string::make("TestAgent/1.0")
+    dm.cookie_file = string::make("/tmp/cookies.txt")
     dm.verify_ssl = false
     dm.force_ipv4 = true
     dm.force_ipv6 = false
 
     var s = cdm::settings_json(&dm)
     // Verify the JSON starts with { and ends with }.
-    if(s.get(0) != '{') { env.error("settings_json not JSON object"); return }
-    var last = s.get(s.size() - 1)
+    if(s.at(0) != '{') { env.error("settings_json not JSON object"); return }
+    var last = s.at(s.size() - 1)
     if(last != '}') { env.error("settings_json not closed"); return }
 
     // Verify key advanced fields are present with correct values.
-    if(s.find("connect_timeout") == std::NPOS) { env.error("missing connect_timeout key"); return }
-    if(s.find("auth_header") == std::NPOS) { env.error("missing auth_header key"); return }
-    if(s.find("referer_header") == std::NPOS) { env.error("missing referer_header key"); return }
-    if(s.find("verify_ssl") == std::NPOS) { env.error("missing verify_ssl key"); return }
-    if(s.find("force_ipv4") == std::NPOS) { env.error("missing force_ipv4 key"); return }
+    if(s.find_or_npos(string_view::make("connect_timeout")) == std::NPOS) { env.error("missing connect_timeout key"); return }
+    if(s.find_or_npos(string_view::make("auth_header")) == std::NPOS) { env.error("missing auth_header key"); return }
+    if(s.find_or_npos(string_view::make("referer_header")) == std::NPOS) { env.error("missing referer_header key"); return }
+    if(s.find_or_npos(string_view::make("verify_ssl")) == std::NPOS) { env.error("missing verify_ssl key"); return }
+    if(s.find_or_npos(string_view::make("force_ipv4")) == std::NPOS) { env.error("missing force_ipv4 key"); return }
 }
 
 @test
@@ -220,8 +249,8 @@ public func CDM_settings_get_returns_valid_json(env : &mut TestEnv) {
     var dm = cdm::DownloadManager()
     var result = cdm::settings_json(&dm)
     if(result.size() < 2) { env.error("settings_get too short"); return }
-    if(result.get(0) != '{') { env.error("settings_get not JSON object"); return }
-    var last = result.get(result.size() - 1)
+    if(result.at(0) != '{') { env.error("settings_get not JSON object"); return }
+    var last = result.at(result.size() - 1)
     if(last != '}') { env.error("settings_get not closed"); return }
 }
 
@@ -229,25 +258,107 @@ public func CDM_settings_get_returns_valid_json(env : &mut TestEnv) {
 public func CDM_json_int_field_negative(env : &mut TestEnv) {
     // Regression: json_int_field must handle negative values like -1.
     // Previously the negative sign was dropped.
-    var j = string::make_no_len("{\"max_retries\":-1,\"delay\":5000}")
-    var retries = cdm::json_int_field(string_view::make_view(&j), string_view::make_no_len("max_retries"), 0)
-    if(retries != -1) { env.error("max_retries should be -1"); return }
-    var delay = cdm::json_int_field(string_view::make_view(&j), string_view::make_no_len("delay"), 0)
-    if(delay != 5000) { env.error("delay should be 5000"); return }
+    var j = string::make("{\"max_retries\":-1,\"delay\":5000}")
+    var retries = json_number_text(string_view::make_view(&j), string_view::make("max_retries"))
+    if(!retries.equals_view("-1")) { env.error("max_retries should be -1"); return }
+    var delay = json_number_text(string_view::make_view(&j), string_view::make("delay"))
+    if(!delay.equals_view("5000")) { env.error("delay should be 5000"); return }
 }
 
 @test
 public func CDM_json_int_field_negative_large(env : &mut TestEnv) {
-    var j = string::make_no_len("{\"val\":-999,\"zero\":0}")
-    var val = cdm::json_int_field(string_view::make_view(&j), string_view::make_no_len("val"), 0)
-    if(val != -999) { env.error("-999"); return }
-    var zero = cdm::json_int_field(string_view::make_view(&j), string_view::make_no_len("zero"), -1)
-    if(zero != 0) { env.error("0"); return }
+    var j = string::make("{\"val\":-999,\"zero\":0}")
+    var val = json_number_text(string_view::make_view(&j), string_view::make("val"))
+    if(!val.equals_view("-999")) { env.error("-999"); return }
+    var zero = json_number_text(string_view::make_view(&j), string_view::make("zero"))
+    if(!zero.equals_view("0")) { env.error("0"); return }
 }
 
 @test
 public func CDM_json_int_field_missing(env : &mut TestEnv) {
-    var j = string::make_no_len("{\"a\":1}")
-    var val = cdm::json_int_field(string_view::make_view(&j), string_view::make_no_len("b"), 42)
-    if(val != 42) { env.error("missing field should return default 42"); return }
+    var j = string::make("{\"a\":1}")
+    var val = json_number_text(string_view::make_view(&j), string_view::make("b"))
+    if(!val.empty()) { env.error("missing field should yield no number"); return }
+}
+
+@test
+public func CDM_settings_advanced_disk_roundtrip(env : &mut TestEnv) {
+    var cfg_dir = string::make("/tmp/cdm_cfg_adv_")
+    var uuid_res = uuid::v4()
+    if(uuid_res is std::Result.Err) { env.error("uuid generation failed"); return } else {}
+    var Ok(uid) = uuid_res else unsafe { unreachable }
+    var uid_str = uid.to_string()
+    cfg_dir.append_string(&uid_str)
+    var set_res = unsafe { environment::set(string_view::make("CDM_CONFIG_DIR"), string_view::make_view(&cfg_dir)) }
+    if(set_res is std::Result.Err) { env.error("cannot set CDM_CONFIG_DIR"); return }
+
+    var s = cdm::CdmSettings()
+    s.download_dir = string::make("/tmp/adv_dl")
+    s.user_agent = string::make("AgentX/1")
+    s.cookie_file = string::make("/tmp/cookies.txt")
+    s.verify_ssl = false
+    s.connect_timeout = 7
+    s.proxy_host = string::make("1.2.3.4")
+    s.proxy_port = 9999
+    s.max_download_size = 123456
+    s.min_disk_space_mb = 42
+    s.post_download_cmd = string::make("echo hi")
+    s.yt_quality = string::make("480")
+    s.yt_format = string::make("bestvideo")
+    s.yt_audio_only = true
+    s.yt_max_playlist_items = 3
+    s.yt_proxy = string::make("socks5://x:1")
+    s.theme = string::make("dark")
+    var doc_key = string::make("documents")
+    s.category_dirs.insert(doc_key.copy(), string::make("DocDir"))
+
+    if(!cdm::save_settings(&s)) { env.error("save_settings failed"); return }
+    var loaded = cdm::CdmSettings()
+    if(!cdm::load_settings(&raw mut loaded)) { env.error("load_settings failed"); return }
+    if(!loaded.user_agent.equals_view("AgentX/1")) { env.error("user_agent"); return }
+    if(!loaded.cookie_file.equals_view("/tmp/cookies.txt")) { env.error("cookie_file"); return }
+    if(loaded.verify_ssl) { env.error("verify_ssl"); return }
+    if(loaded.connect_timeout != 7) { env.error("connect_timeout"); return }
+    if(!loaded.proxy_host.equals_view("1.2.3.4")) { env.error("proxy_host"); return }
+    if(loaded.proxy_port != 9999) { env.error("proxy_port"); return }
+    if(loaded.max_download_size != 123456) { env.error("max_download_size"); return }
+    if(loaded.min_disk_space_mb != 42) { env.error("min_disk_space_mb"); return }
+    if(!loaded.post_download_cmd.equals_view("echo hi")) { env.error("post_download_cmd"); return }
+    if(!loaded.yt_quality.equals_view("480")) { env.error("yt_quality"); return }
+    if(!loaded.yt_format.equals_view("bestvideo")) { env.error("yt_format"); return }
+    if(!loaded.yt_audio_only) { env.error("yt_audio_only"); return }
+    if(loaded.yt_max_playlist_items != 3) { env.error("yt_max_playlist_items"); return }
+    if(!loaded.yt_proxy.equals_view("socks5://x:1")) { env.error("yt_proxy"); return }
+    if(!loaded.theme.equals_view("dark")) { env.error("theme"); return }
+    var doc_opt = loaded.category_dirs.get(&doc_key)
+    if(doc_opt is Option.Some) {
+        var Some(dv) = doc_opt else unsafe { unreachable }
+        if(!dv.equals_view("DocDir")) { env.error("category override"); return }
+    } else {
+        env.error("category override missing"); return
+    }
+
+    // Clearing a field must persist as cleared, not resurrect the old value.
+    s.user_agent = string()
+    s.cookie_file = string()
+    s.post_download_cmd = string()
+    s.max_download_size = 0
+    s.min_disk_space_mb = 0
+    s.yt_quality = string()
+    s.yt_proxy = string()
+    if(!cdm::save_settings(&s)) { env.error("save_settings (clear) failed"); return }
+    var loaded2 = cdm::CdmSettings()
+    loaded2.user_agent = string::make("stale")
+    loaded2.max_download_size = 999
+    if(!cdm::load_settings(&raw mut loaded2)) { env.error("load_settings (clear) failed"); return }
+    if(loaded2.user_agent.size() != 0u) { env.error("user_agent not cleared"); return }
+    if(loaded2.cookie_file.size() != 0u) { env.error("cookie_file not cleared"); return }
+    if(loaded2.post_download_cmd.size() != 0u) { env.error("post_download_cmd not cleared"); return }
+    if(loaded2.max_download_size != 0) { env.error("max_download_size not cleared"); return }
+    if(loaded2.min_disk_space_mb != 0) { env.error("min_disk_space_mb not cleared"); return }
+    if(loaded2.yt_quality.size() != 0u) { env.error("yt_quality not cleared"); return }
+    if(loaded2.yt_proxy.size() != 0u) { env.error("yt_proxy not cleared"); return }
+
+    var cfg_path = path::PathBuf.from_view(cfg_dir.to_view())
+    var _rm = fs::remove_dir_all(&cfg_path.as_path())
 }

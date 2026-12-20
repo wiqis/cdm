@@ -4,13 +4,12 @@ using std::Result;
 
 @test
 public func CDM_process_exec_basic(env : &mut TestEnv) {
-    var cfg = process::ProcessConfig.default()
-    cfg.args.push_back(string::make_no_len("echo"))
-    cfg.args.push_back(string::make_no_len("proc_test_ok"))
-    cfg.capture_stdout = true
-    cfg.capture_stderr = true
-    var res = process::execute(cfg)
-    if(res is Result.Err) { env.error("execute errored"); return }
-    var Ok(pr) = res else unreachable
-    if(!pr.success) { env.error("echo should succeed"); return }
+    var prog = string::make("echo")
+    var arg = string::make("proc_test_ok")
+    var cmd = process::Command.new(std::str::make_string(&prog))
+    var _a = cmd.arg(std::str::make_string(&arg))
+    var res = cmd.output()
+    if(res is Result.Err) { env.error("execute errored"); return } else {}
+    var Ok(out) = res else unsafe { unreachable }
+    if(!out.success()) { env.error("echo should succeed"); return }
 }

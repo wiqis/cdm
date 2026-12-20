@@ -14,20 +14,43 @@ func http_now_ms() : i64 {
     return st.as_unix_epoch_nanos() / 1000000
 }
 
+func http_uuid() : string {
+    var out = string()
+    var uuid_res = uuid::v4()
+    if(uuid_res is std::Result.Ok) {
+        var Ok(uid) = uuid_res else unsafe { unreachable }
+        out = uid.to_string()
+    } else {}
+    return out
+}
+
 func http_payload_path() : string {
     var p = string("/tmp/cdm_http_src_")
-    p.append_string(&uuid::v4().to_string())
+    var u = http_uuid()
+    p.append_string(&u)
     p.append_view(".bin")
     return p
 }
 
 func http_dl_dir() : string {
     var p = string("/tmp/cdm_http_dl_")
-    p.append_string(&uuid::v4().to_string())
+    var u = http_uuid()
+    p.append_string(&u)
     return p
 }
 
+func http_mkdir(dir : string_view) {
+    var p = path::PathBuf.from_view(dir)
+    var _r = fs::create_dir_all(&p.as_path())
+}
+
+func http_rm(dir : string_view) {
+    var p = path::PathBuf.from_view(dir)
+    var _r = fs::remove_dir_all(&p.as_path())
+}
+
 func http_write_payload(path : *char, size : size_t) : bool {
+    unsafe {
     var f = fopen(path, "wb\0" as *char)
     if(f == null) { return false }
     var buf : [4096]u8
@@ -43,9 +66,11 @@ func http_write_payload(path : *char, size : size_t) : bool {
     }
     fclose(f)
     return true
+    }
 }
 
 func http_compare(path : *char, size : size_t) : bool {
+    unsafe {
     var f = fopen(path, "rb\0" as *char)
     if(f == null) { return false }
     var i : size_t = 0
@@ -58,28 +83,33 @@ func http_compare(path : *char, size : size_t) : bool {
     }
     fclose(f)
     return true
+    }
 }
 
 func http_spawn(port : uint, src : string_view) {
+    unsafe {
     // Clear any leftover listener first.
     var killcmd = string("fuser -k ")
     killcmd.append_integer(port as int)
     killcmd.append_view("/tcp 2>/dev/null")
-    system(killcmd.data())
+    unsafe { system(killcmd.data()) }
 
     var cmd = string("setsid python3 tests/http_server.py ")
     cmd.append_view(&src)
     cmd.append_view(" ")
     cmd.append_integer(port as int)
     cmd.append_view(" 2>/dev/null &")
-    system(cmd.data())
+    unsafe { system(cmd.data()) }
+    }
 }
 
 func http_kill(port : uint) {
+    unsafe {
     var cmd = string("fuser -k ")
     cmd.append_integer(port as int)
     cmd.append_view("/tcp 2>/dev/null")
-    system(cmd.data())
+    unsafe { system(cmd.data()) }
+    }
 }
 
 // Drive one download to a terminal state; returns true if it reached DONE.
@@ -88,7 +118,7 @@ func http_drive(dm : &mut cdm::DownloadManager, max_ms : i64) : bool {
     while(http_now_ms() < timeout) {
         var snap = cdm::snapshot(dm)
         if(snap.size() > 0u) {
-            var it = snap.get_ptr(0)
+            var it = snap.at_ref(0)
             if(it.state == cdm::STATE_DONE) { return true }
             if(it.state == cdm::STATE_FAILED || it.state == cdm::STATE_CANCELLED) { return false }
         }
@@ -101,9 +131,9 @@ func http_run(env : &mut TestEnv, port : uint, size : size_t, label : string_vie
     var src = http_payload_path()
     if(!http_write_payload(src.data(), size)) { env.error("write payload"); return false }
     var dldir = http_dl_dir()
-    fs::create_dir_all(dldir.data())
+    http_mkdir(dldir.to_view())
     // Pre-create so the engine can resolve it even before its own mkdir.
-    fs::mkdir(dldir.data())
+    http_mkdir(dldir.to_view())
 
     http_spawn(port, string_view::make_view(&src))
     std::concurrent.sleep_ms(1000)
@@ -121,32 +151,33 @@ func http_run(env : &mut TestEnv, port : uint, size : size_t, label : string_vie
     if(!ok) {
         var snap = cdm::snapshot(&mut dm)
         if(snap.size() > 0u) {
-            var it = snap.get_ptr(0)
+            var it = snap.at_ref(0)
             env.error("download did not finish (state ")
-            env.error(cdm::format_state(it.state).data())
+            var st_name = cdm::format_state(it.state)
+            env.error(`${st_name}`)
             env.error(", err=")
-            env.error(it.error.data())
+            env.error(`${it.error}`)
             env.error(")")
         } else {
             env.error("no snapshot")
         }
         cdm::shutdown(&mut dm)
-        fs::remove_dir_all_recursive(dldir.data())
-        remove(src.data())
+        http_rm(dldir.to_view())
+        unsafe { remove(src.data()) }
         return false
     }
 
     var snap = cdm::snapshot(&mut dm)
-    var it = snap.get_ptr(0)
+    var it = snap.at_ref(0)
     if(it.total_bytes != (size as i64)) {
         var em = string("size mismatch: got ")
         em.append_integer(it.total_bytes as int)
         em.append_view(" want ")
         em.append_integer(size as int)
-        env.error(em.data())
+        env.error(`${em}`)
         cdm::shutdown(&mut dm)
-        fs::remove_dir_all_recursive(dldir.data())
-        remove(src.data())
+        http_rm(dldir.to_view())
+        unsafe { remove(src.data()) }
         return false
     }
     var out_path = dldir.copy()
@@ -154,14 +185,14 @@ func http_run(env : &mut TestEnv, port : uint, size : size_t, label : string_vie
     if(!http_compare(out_path.data(), size)) {
         env.error("byte content mismatch")
         cdm::shutdown(&mut dm)
-        fs::remove_dir_all_recursive(dldir.data())
-        remove(src.data())
+        http_rm(dldir.to_view())
+        unsafe { remove(src.data()) }
         return false
     }
 
     cdm::shutdown(&mut dm)
-    fs::remove_dir_all_recursive(dldir.data())
-    remove(src.data())
+    http_rm(dldir.to_view())
+    unsafe { remove(src.data()) }
     return true
 }
 
@@ -170,17 +201,17 @@ func http_run(env : &mut TestEnv, port : uint, size : size_t, label : string_vie
 // 1 MiB → large enough that the engine segments via Range requests.
 @test
 public func CDM_http_python_segmented(env : &mut TestEnv) {
-    if(!http_run(env, 0x00002011u, 1024u * 1024u, string_view::make_no_len("segmented"))) { return }
+    if(!http_run(env, 0x00002011u, 1024u * 1024u, string_view::make("segmented"))) { return }
 }
 
 // 50 KiB → below the min segment size, so a single 200/streaming GET.
 @test
 public func CDM_http_python_small_single(env : &mut TestEnv) {
-    if(!http_run(env, 0x00002012u, 50u * 1024u, string_view::make_no_len("small"))) { return }
+    if(!http_run(env, 0x00002012u, 50u * 1024u, string_view::make("small"))) { return }
 }
 
 // 5 MiB → exercises many segments + assembly under a real server.
 @test
 public func CDM_http_python_large(env : &mut TestEnv) {
-    if(!http_run(env, 0x00002013u, 5u * 1024u * 1024u, string_view::make_no_len("large"))) { return }
+    if(!http_run(env, 0x00002013u, 5u * 1024u * 1024u, string_view::make("large"))) { return }
 }
