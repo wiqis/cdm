@@ -86,7 +86,12 @@ fi
 
 mkdir -p bin
 STAMP="bin/.build-$(basename "$OUT")"
-WANT="$BACKEND $MODE"
+# The stamp includes the Chemical revision and compiler mtime: a library fix
+# upstream must force a rebuild even when no cdm source changed.
+CHEM_ROOT="$(dirname "$BUILD_DIR")"
+CHEM_REV="$(git -C "$CHEM_ROOT" rev-parse --short HEAD 2>/dev/null || echo -)"
+COMPILER_MTIME="$(stat -c %Y "$COMPILER" 2>/dev/null || echo -)"
+WANT="$BACKEND $MODE $CHEM_REV $COMPILER_MTIME"
 
 # Reuse the binary when nothing changed: same backend/mode stamp and no source
 # newer than the output. Keeps the slow LLVM release build a one-time cost.
