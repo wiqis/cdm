@@ -1041,7 +1041,7 @@ func (app : &CdmUi) row_view(b : &mut ViewBuilder, root : NodeId, parent : NodeI
         var tb = format_bytes(total)
         size_sub.append_string(&tb)
     } else {
-        size_sub.append_view("unknown size")
+        size_sub.append_view("unknown")
     }
     app.stat_cell(b, row, key_of("cdm_row_size", sk), sk * 2u64, m.size, size_main.to_view(), size_sub.to_view(), ColorToken.OnSurfaceMuted)
 
@@ -1202,7 +1202,9 @@ func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : Nod
     micro_label(b, cols, key_of("cdm_th_status", 184u64), "STATUS", Dim.Px(m.status))
     micro_label(b, cols, key_of("cdm_th_size", 185u64), "SIZE", Dim.Px(m.size))
     micro_label(b, cols, key_of("cdm_th_speed", 186u64), "SPEED", Dim.Px(m.speed))
-    micro_label(b, cols, key_of("cdm_th_progress", 187u64), "PROGRESS", Dim.Px(m.progress))
+    var progress_label : string_view = "PROGRESS"
+    if(m.progress < 92.0f) { progress_label = "PROG" }
+    micro_label(b, cols, key_of("cdm_th_progress", 187u64), progress_label, Dim.Px(m.progress))
     micro_label(b, cols, key_of("cdm_th_actions", 188u64), "", Dim.Px(m.actions))
 
     var scroll = b.scroll(key_of("cdm_queue_scroll", 108u64), Style.new().width(Dim.Fill()).height(Dim.Fill()), Axis.Vertical)
@@ -1249,7 +1251,9 @@ func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : Nod
     }
     // Breathing room at the end of the list so the last row can scroll fully
     // above the footer instead of being half-hidden under it.
-    var end_pad = b.row(key_of("cdm_queue_end_pad", 207u64), Style.new().width(Dim.Fill()).height(Dim.Px(12.0f)))
+    // The footer is a later sibling, so the scroll viewport extends underneath
+    // it; the pad must cover the footer height (32) plus breathing room.
+    var end_pad = b.row(key_of("cdm_queue_end_pad", 207u64), Style.new().width(Dim.Fill()).height(Dim.Px(44.0f)))
     b.child(list, end_pad)
 
     // Footer summary.
