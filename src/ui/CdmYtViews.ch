@@ -81,9 +81,10 @@ func (app : &CdmUi) yt_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var bh = vh - 210.0f
     if(bh < 160.0f) { bh = 160.0f }
     if(bh > 520.0f) { bh = 520.0f }
-    var d = cdm_dialog(b, key_of("cdm_yt_dialog_key", KEY_NS_YT + 1u64), "YouTube", "Fetch a video or playlist, then download it.", acts.as_span(), CommandId.make(CMD_YT_CLOSE), dw, bh, false, Role.Dialog, "cdm_yt_dialog")
+    var has_scrollable = app.yt_has_info || app.yt_downloading || app.yt_loading
+    var d = cdm_dialog(b, key_of("cdm_yt_dialog_key", KEY_NS_YT + 1u64), "YouTube", "Fetch a video or playlist, then download it.", acts.as_span(), CommandId.make(CMD_YT_CLOSE), dw, bh, false, Role.Dialog, "cdm_yt_dialog", has_scrollable && bh < 520.0f)
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_yt_form", KEY_NS_YT + 2u64), Style.new().width(Dim.Fill()).gap(Space.LG))
+    var col = b.column(key_of("cdm_yt_form", KEY_NS_YT + 2u64), Style.new().width(Dim.Fill()).padding(Insets{left:0.0f,top:0.0f,right:4.0f,bottom:24.0f}).gap(Space.LG))
     b.child(d.body, col)
 
     // Source: URL field plus fetch / cancel.
@@ -300,10 +301,10 @@ func (app : &CdmUi) tools_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
     var bh = vh - 240.0f
     if(bh < 140.0f) { bh = 140.0f }
-    if(bh > 400.0f) { bh = 400.0f }
-    var d = cdm_dialog(b, key_of("cdm_tools_dialog_key", KEY_NS_YT + 500u64), "Tools", "yt-dlp downloads videos; ffmpeg merges video + audio.", acts.as_span(), CommandId.make(CMD_TOOLS_CLOSE), dw, bh, false, Role.Dialog, "cdm_tools_dialog")
+    if(bh > 240.0f) { bh = 240.0f }
+    var d = cdm_dialog(b, key_of("cdm_tools_dialog_key", KEY_NS_YT + 500u64), "Tools", "yt-dlp downloads videos; ffmpeg merges video + audio.", acts.as_span(), CommandId.make(CMD_TOOLS_CLOSE), dw, bh, false, Role.Dialog, "cdm_tools_dialog", bh < 220.0f)
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_tools_col", KEY_NS_YT + 501u64), Style.new().width(Dim.Fill()).gap(Space.MD))
+    var col = b.column(key_of("cdm_tools_col", KEY_NS_YT + 501u64), Style.new().width(Dim.Fill()).padding(Insets{left:0.0f,top:0.0f,right:4.0f,bottom:24.0f}).gap(Space.MD))
     b.child(d.body, col)
 
     app.tool_block(b, col, KEY_NS_YT + 510u64, "yt-dlp", app.tools_yt_status.to_view(), app.tools_yt_path.to_view(), app.tools_yt_version.to_view(), app.tools_yt_error.to_view(), app.tools_yt_progress, CMD_TOOLS_INSTALL_YTDLP, "cdm_tools_yt_install", "cdm_tools_yt_progress")
@@ -359,7 +360,7 @@ func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, paren
     var block = b.column(key_of("cdm_pl_card", kbase + 1u64), Style.new().width(Dim.Fill()))
     b.child(parent, block)
 
-    var row = b.row(key_of("cdm_pl_row", kbase + 2u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_QUEUE_ROW_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.SurfaceRaised).clip(true))
+    var row = b.row(key_of("cdm_pl_row", kbase + 2u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_QUEUE_ROW_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(m.gap).align_items(Align.Center).background(ColorToken.SurfaceRaised).clip(true))
     b.child(block, row)
 
     var tile = b.row(key_of("cdm_pl_tile", kbase + 3u64), Style.new().width(Dim.Px(UI_TILE_SIZE)).height(Dim.Px(UI_TILE_SIZE)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.SurfaceSunken).radius(Radius.SM))
@@ -468,6 +469,8 @@ func (app : &CdmUi) playlist_row_view(b : &mut ViewBuilder, root : NodeId, paren
 }
 
 func (app : &CdmUi) pl_video_row(b : &mut ViewBuilder, parent : NodeId, pv : &YtPlVideoView, key_id : u64) {
+    var vw = b.frame_data.viewport.size.width
+    var m = queue_metrics(vw)
     var line = b.row(key_of("cdm_plv_line", key_id + 1u64), Style.new().width(Dim.Fill()).height(Dim.Px(1.0f)).background(ColorToken.Border))
     b.child(parent, line)
     var row = b.row(key_of("cdm_plv_row", key_id + 2u64), Style.new().width(Dim.Fill()).height(Dim.Px(42.0f)).padding(Insets{left:24.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.Surface))
@@ -503,9 +506,10 @@ func (app : &CdmUi) pl_video_row(b : &mut ViewBuilder, parent : NodeId, pv : &Yt
     var stext = b.text(key_of("cdm_plv_state", key_id + 11u64), pv.state.to_view(), Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurface).max_lines(1u16))
     b.child(state_row, stext)
 
-    var prog_col = b.row(key_of("cdm_plv_progress", key_id + 12u64), Style.new().width(Dim.Px(UI_COL_PROGRESS)).gap(Space.SM).align_items(Align.Center))
+    var prog_col = b.row(key_of("cdm_plv_progress", key_id + 12u64), Style.new().width(Dim.Px(m.progress)).gap(Space.SM).align_items(Align.Center))
     b.child(row, prog_col)
-    var bar_w = UI_COL_PROGRESS - 30.0f - 8.0f
+    var bar_w = m.progress - 30.0f - 8.0f
+    if(bar_w < 8.0f) { bar_w = 8.0f }
     var track = b.row(key_of("cdm_plv_track", key_id + 13u64), Style.new().width(Dim.Px(bar_w)).height(Dim.Px(4.0f)).background(ColorToken.SurfaceSunken).radius(Radius.Full))
     b.child(prog_col, track)
     var pr = pv.progress as float
@@ -517,7 +521,7 @@ func (app : &CdmUi) pl_video_row(b : &mut ViewBuilder, parent : NodeId, pv : &Yt
     var pct_n = b.text(key_of("cdm_plv_pct", key_id + 15u64), pct.to_view(), Style.new().width(Dim.Px(30.0f)).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
     b.child(prog_col, pct_n)
 
-    var acts = b.row(key_of("cdm_plv_acts", key_id + 16u64), Style.new().width(Dim.Px(UI_COL_ACTIONS)).gap(Space.XXS).align_items(Align.Center).justify(Justify.End))
+    var acts = b.row(key_of("cdm_plv_acts", key_id + 16u64), Style.new().width(Dim.Px(m.actions)).gap(Space.XXS).align_items(Align.Center).justify(Justify.End))
     b.child(row, acts)
     if(pv.state.equals_view(string_view::make("failed")) && pv.index >= 0 && (pv.index as u32) < CMD_PL_ITEM_CAP) {
         var _rb = app.icon_action(b, acts, key_of("cdm_plv_retry", key_id + 17u64), CommandId.make(CMD_PL_RETRY_BASE + pv.index as u32), string_view::make("download"), string_view::make("Retry"), string_view::make("cdm_plv_retry"), UI_ICON_BTN)

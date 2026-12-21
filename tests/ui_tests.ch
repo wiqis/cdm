@@ -1756,8 +1756,8 @@ public func CDM_UI_responsive_layout_fits_narrow_windows(env : &mut TestEnv) {
     h.app_mut().inner.poll()
     ui_step(&mut h, 2u32)
 
-    var widths = vector<float>(); widths.push(1280.0f); widths.push(1024.0f); widths.push(800.0f)
-    var heights = vector<float>(); heights.push(800.0f); heights.push(700.0f); heights.push(600.0f)
+    var widths = vector<float>(); widths.push(1280.0f); widths.push(1024.0f); widths.push(800.0f); widths.push(700.0f)
+    var heights = vector<float>(); heights.push(800.0f); heights.push(700.0f); heights.push(600.0f); heights.push(500.0f)
     var si : size_t = 0u
     while(si < widths.size()) {
         var vw = widths.at(si)
@@ -1800,15 +1800,17 @@ public func CDM_UI_responsive_layout_fits_narrow_windows(env : &mut TestEnv) {
             }
         }
 
-        // Sidebar collapses to the icon rail below 900 px.
+        // Sidebar: icon rail below 720 px, a 132 px labeled column until
+        // 1000 px, then the full 216 px column.
         var side_id = h.find_test_id(string_view::make("cdm_sidebar"))
         if(side_id is Option.Some) {
             var Some(sn) = side_id else unsafe { unreachable }
             var sbo = h.bounds(sn)
             if(sbo is Option.Some) {
                 var Some(sr) = sbo else unsafe { unreachable }
-                if(vw < 900.0f && sr.w > 60.0f) { env.error("sidebar should collapse to the rail") }
-                if(vw >= 900.0f && sr.w < 200.0f) { env.error("sidebar should be full width") }
+                if(vw < 720.0f && sr.w > 60.0f) { env.error("sidebar should collapse to the rail") }
+                if(vw >= 720.0f && vw < 1000.0f && (sr.w < 120.0f || sr.w > 150.0f)) { env.error("sidebar should be the compact labeled column") }
+                if(vw >= 1000.0f && sr.w < 200.0f) { env.error("sidebar should be full width") }
             }
         }
 
@@ -1825,6 +1827,112 @@ public func CDM_UI_responsive_layout_fits_narrow_windows(env : &mut TestEnv) {
         if(shot is Result.Err) { env.error("responsive screenshot failed") }
         si = si + 1u
     }
+
+    h.close()
+    ui_rm(dir.to_view())
+}
+
+// Every surface at the reference desktop size (1280x800), rendered at scale 1
+// so the PNGs are small enough to review: main (light/dark), Add, Settings
+// (top / middle / backup), YouTube, Tools, Edit, Change URL and the
+// destructive confirmation.
+@test
+public func CDM_UI_surfaces_at_1280x800(env : &mut TestEnv) {
+    var dir = ui_begin(string_view::make("surfaces_1280"))
+    var dm = cdm::DownloadManager()
+    dm.max_concurrent = 0
+    dm.download_dir = dir.copy()
+    var settings = cdm::CdmSettings()
+    settings.download_dir = dir.copy()
+    var app = UiTestApp { inner : cdm::CdmUi.make(&raw mut dm, settings) }
+    var h_r = make_harness(&mut app, ui_options())
+    if(h_r is Result.Err) { env.error("harness could not start"); ui_rm(dir.to_view()); return }
+    var Ok(h) = h_r else unsafe { unreachable }
+
+    var ids = vector<string>()
+    var urls = vector<string>()
+    ids.push(string("r-0")); urls.push(string("https://example.com/ubuntu-24.04-desktop-amd64.iso"))
+    ids.push(string("r-1")); urls.push(string("https://cdn.example.org/album-track-01.flac"))
+    ids.push(string("r-2")); urls.push(string("https://example.com/annual-report-2026.pdf"))
+    ids.push(string("r-3")); urls.push(string("https://example.com/tutorial.mp4"))
+    var ai : size_t = 0u
+    while(ai < ids.size()) {
+        var idv = ids.at_ref(ai)
+        var uv = urls.at_ref(ai)
+        var _a = cdm::add_task_ex_id(&mut dm, idv.to_view(), uv.to_view(), string_view::make_view(&dir), string_view(), 0, 0)
+        ai = ai + 1u
+    }
+    ui_set_item_state(&mut dm, ids.at_ref(0u), cdm::STATE_PAUSED)
+    ui_set_item_state(&mut dm, ids.at_ref(1u), cdm::STATE_DONE)
+    ui_set_item_state(&mut dm, ids.at_ref(2u), cdm::STATE_FAILED)
+    ui_set_item_state(&mut dm, ids.at_ref(3u), cdm::STATE_CANCELLED)
+    h.app_mut().inner.poll()
+    h.set_size(1280.0f, 800.0f)
+    ui_step(&mut h, 2u32)
+
+    var shot = h.screenshot(string_view::make("/tmp/cdm_1280_main_light.png"))
+    if(shot is Result.Err) { env.error("main screenshot failed") }
+
+    if(!ui_click(&mut h, string_view::make("cdm_header_add"))) { env.error("add button missing") }
+    var a_rep = h.audit()
+    if(a_rep.errors > 0u) { ui_report_audit(env, &a_rep) }
+    var a_shot = h.screenshot(string_view::make("/tmp/cdm_1280_add.png"))
+    if(a_shot is Result.Err) { env.error("add screenshot failed") }
+    if(!ui_click(&mut h, string_view::make("cdm_add_cancel"))) { env.error("add cancel missing") }
+
+    if(!ui_click(&mut h, string_view::make("cdm_header_settings"))) { env.error("settings button missing") }
+    var s_rep = h.audit()
+    if(s_rep.errors > 0u) { ui_report_audit(env, &s_rep) }
+    var s_shot = h.screenshot(string_view::make("/tmp/cdm_1280_settings_top.png"))
+    if(s_shot is Result.Err) { env.error("settings screenshot failed") }
+    var body = h.find_test_id(string_view::make("cdm_settings_body"))
+    if(body is Option.Some) {
+        var Some(bn) = body else unsafe { unreachable }
+        var _sc = h.scroll(bn, 0.0f, 900.0f)
+        ui_step(&mut h, 2u32)
+        var m_shot = h.screenshot(string_view::make("/tmp/cdm_1280_settings_mid.png"))
+        if(m_shot is Result.Err) { env.error("settings mid screenshot failed") }
+        var _sc2 = h.scroll(bn, 0.0f, 4000.0f)
+        ui_step(&mut h, 2u32)
+        var bk_shot = h.screenshot(string_view::make("/tmp/cdm_1280_settings_backup.png"))
+        if(bk_shot is Result.Err) { env.error("settings backup screenshot failed") }
+    } else { env.error("settings body missing") }
+    if(!ui_click(&mut h, string_view::make("cdm_settings_cancel"))) { env.error("settings cancel missing") }
+
+    if(!ui_click(&mut h, string_view::make("cdm_header_youtube"))) { env.error("youtube button missing") }
+    var y_shot = h.screenshot(string_view::make("/tmp/cdm_1280_youtube.png"))
+    if(y_shot is Result.Err) { env.error("youtube screenshot failed") }
+    if(!ui_click(&mut h, string_view::make("cdm_yt_close"))) { env.error("youtube close missing") }
+
+    if(!ui_click(&mut h, string_view::make("cdm_header_tools"))) { env.error("tools button missing") }
+    var t_shot = h.screenshot(string_view::make("/tmp/cdm_1280_tools.png"))
+    if(t_shot is Result.Err) { env.error("tools screenshot failed") }
+    if(!ui_click(&mut h, string_view::make("cdm_tools_close"))) { env.error("tools close missing") }
+
+    if(!ui_click(&mut h, string_view::make("cdm_menu_btn_0"))) { env.error("row menu missing") }
+    if(!ui_click(&mut h, string_view::make("cdm_menu_0_8"))) { env.error("edit entry missing") }
+    var e_shot = h.screenshot(string_view::make("/tmp/cdm_1280_edit.png"))
+    if(e_shot is Result.Err) { env.error("edit screenshot failed") }
+    if(!ui_click(&mut h, string_view::make("cdm_edit_cancel"))) { env.error("edit cancel missing") }
+
+    if(!ui_click(&mut h, string_view::make("cdm_menu_btn_0"))) { env.error("row menu missing (2)") }
+    if(!ui_click(&mut h, string_view::make("cdm_menu_0_9"))) { env.error("change url entry missing") }
+    var c_shot = h.screenshot(string_view::make("/tmp/cdm_1280_change.png"))
+    if(c_shot is Result.Err) { env.error("change url screenshot failed") }
+    if(!ui_click(&mut h, string_view::make("cdm_change_cancel"))) { env.error("change url cancel missing") }
+
+    if(!ui_click(&mut h, string_view::make("cdm_menu_btn_0"))) { env.error("row menu missing (3)") }
+    if(!ui_click(&mut h, string_view::make("cdm_menu_0_4"))) { env.error("remove entry missing") }
+    var d_shot = h.screenshot(string_view::make("/tmp/cdm_1280_confirm.png"))
+    if(d_shot is Result.Err) { env.error("confirm screenshot failed") }
+    var d_rep = h.audit()
+    if(d_rep.errors > 0u) { ui_report_audit(env, &d_rep) }
+    if(!ui_click(&mut h, string_view::make("cdm_confirm_cancel"))) { env.error("confirm cancel missing") }
+
+    if(!ui_click(&mut h, string_view::make("cdm_header_theme"))) { env.error("theme toggle missing") }
+    ui_step(&mut h, 2u32)
+    var dk_shot = h.screenshot(string_view::make("/tmp/cdm_1280_main_dark.png"))
+    if(dk_shot is Result.Err) { env.error("dark main screenshot failed") }
 
     h.close()
     ui_rm(dir.to_view())
