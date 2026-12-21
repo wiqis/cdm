@@ -193,29 +193,31 @@ const YT_POLL_MS : u32 = 250u32
 
 // Kit dimensions with no public token of their own. Named once here instead of
 // repeating literals in the view tree.
-const UI_HEADER_HEIGHT : float = 48.0f
-const UI_DIALOG_WIDTH_ADD : float = 540.0f
-const UI_DIALOG_WIDTH_SETTINGS : float = 560.0f
+const UI_HEADER_HEIGHT : float = 44.0f
+const UI_DIALOG_WIDTH_ADD : float = 520.0f
+const UI_DIALOG_WIDTH_SETTINGS : float = 540.0f
 // Half-width of a two-up field row: (dialog width - panel padding - gap) / 2.
-const UI_PAIR_W_ADD : float = 248.0f
-const UI_PAIR_W_SETTINGS : float = 258.0f
+const UI_PAIR_W_ADD : float = 238.0f
+const UI_PAIR_W_SETTINGS : float = 248.0f
 const UI_ROW_SPINNER : float = 14.0f
-const UI_PROGRESS_HEIGHT : float = 8.0f
+const UI_PROGRESS_HEIGHT : float = 6.0f
 
 // Main-window metrics (variant A "Ledger"). Fixed column widths are shared by
 // the table header and every queue row so the labels line up over the data.
+// The scale is deliberately quiet: 44 px header, 40 px page head, 26 px table
+// header, 48 px rows and a 24 px status strip.
 const UI_SIDEBAR_WIDTH : float = 216.0f
-const UI_CONTENT_HEAD_HEIGHT : float = 44.0f
-const UI_TABLE_HEAD_HEIGHT : float = 28.0f
-const UI_QUEUE_ROW_HEIGHT : float = 56.0f
-const UI_STATUS_HEIGHT : float = 26.0f
-const UI_COL_STATUS : float = 104.0f
-const UI_COL_SIZE : float = 112.0f
-const UI_COL_SPEED : float = 118.0f
-const UI_COL_PROGRESS : float = 128.0f
-const UI_COL_ACTIONS : float = 140.0f
-const UI_ROW_GAP : float = 12.0f
-const UI_TILE_SIZE : float = 32.0f
+const UI_CONTENT_HEAD_HEIGHT : float = 40.0f
+const UI_TABLE_HEAD_HEIGHT : float = 26.0f
+const UI_QUEUE_ROW_HEIGHT : float = 48.0f
+const UI_STATUS_HEIGHT : float = 24.0f
+const UI_COL_STATUS : float = 100.0f
+const UI_COL_SIZE : float = 104.0f
+const UI_COL_SPEED : float = 108.0f
+const UI_COL_PROGRESS : float = 116.0f
+const UI_COL_ACTIONS : float = 132.0f
+const UI_ROW_GAP : float = 10.0f
+const UI_TILE_SIZE : float = 28.0f
 const UI_ICON_BTN : float = 24.0f
 
 func item_command(slot : u32, action : u32) : u32 {

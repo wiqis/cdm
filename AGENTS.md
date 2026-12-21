@@ -352,6 +352,13 @@ headless). `run_gui` loads settings → applies them to the manager → creates 
   model-owned fields (`YtEntryView`, `YtPlVideoView`, `vector<YtFormat>` via
   `YtFormat.copy()`, strings via `.copy()`); no parsed info struct is ever stored
   in `CdmUi`.
+- **Design reference:** `design/cdm-main.html` is the self-contained visual spec
+  for the main window (light/dark at 1280x800 and 734x397); `design/cdm-main.png`
+  (plus `-light`/`-dark` renders) is the matching screenshot set. The
+  `CDM_UI_design_tour_734x397` test renders the native UI at the same size in both
+  themes into `design/screenshots/` (main, empty, Add, Settings, YouTube, Tools,
+  and an overflowing queue that proves the overlay scrollbar). Keep the HTML and
+  the native view in step when changing the Ledger metrics.
 - **Frame-driven redraw model:** the GTK host is event-driven and emits
   `EventKind.Frame` only when something requested a frame. `update` polls the
   queue at most once per second on Frame events, and `view` must stay correct on

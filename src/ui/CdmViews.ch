@@ -232,14 +232,14 @@ func disk_space_for(dir : string_view, total_out : &mut u64, avail_out : &mut u6
 // the 24 px minimum target. The icon child gets its own derived key so two
 // actions never share a label key.
 func (app : &CdmUi) icon_action(b : &mut ViewBuilder, parent : NodeId, key : Key, cmd : CommandId, icon_name : string_view, label : string_view, tid : string_view, size : float) : NodeId {
-    var n = b.row(key, Style.new().width(Dim.Px(size)).height(Dim.Px(size)).align_items(Align.Center).justify(Justify.Center).radius(Radius.SM))
+    var n = b.row(key, Style.new().width(Dim.Px(size)).height(Dim.Px(size)).align_items(Align.Center).justify(Justify.Center).radius(Radius.MD))
     b.child(parent, n)
     var ic = icon(b, key_of("cdm_ia_icon", key.id()), IconProps.make(cdm_icon(icon_name), label, Space.SM, ColorToken.OnSurfaceMuted))
     b.child(n, ic)
     b.focusable(n, 0i32)
     if(cmd.is_valid()) { b.command(n, cmd) }
     if(tid.size() > 0u) { b.test_id(n, tid) }
-    b.state_style(n, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
+    soft_state(b, n, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
     b.semantics(n, control_sem(Role.Button, label, false, false, false))
     return n
 }
@@ -264,11 +264,11 @@ func (app : &CdmUi) state_pill(b : &mut ViewBuilder, parent : NodeId, key : Key,
     var label = state_short(state)
     var full = format_state(state)
     var tone = badge_text_token(state)
-    var pill = b.row(key, Style.new().height(Dim.Px(20.0f)).max_width(max_w).padding(Insets{left:6.0f,top:0.0f,right:6.0f,bottom:0.0f}).gap(Space.XS).align_items(Align.Center).background(ColorToken.Surface).radius(Radius.XS))
+    var pill = b.row(key, Style.new().height(Dim.Px(18.0f)).max_width(max_w).padding(Insets{left:5.0f,top:0.0f,right:5.0f,bottom:0.0f}).gap(Space.XS).align_items(Align.Center).background(ColorToken.Surface).radius(Radius.MD))
     b.child(parent, pill)
     var dot = b.row(key_of("cdm_pill_dot", key.id()), Style.new().width(Dim.Px(5.0f)).height(Dim.Px(5.0f)).radius(Radius.Full).background(tone))
     b.child(pill, dot)
-    var text_w = max_w - 21.0f
+    var text_w = max_w - 19.0f
     if(text_w < 16.0f) { text_w = 16.0f }
     // No ellipsis on the state word: the labels are short by construction and
     // "Pause…" is worse than a slightly wider pill. The pill's max width is
@@ -280,7 +280,8 @@ func (app : &CdmUi) state_pill(b : &mut ViewBuilder, parent : NodeId, key : Key,
 }
 
 func micro_label(b : &mut ViewBuilder, parent : NodeId, key : Key, label : string_view, width : Dim) {
-    var t = b.text(key, label, ellipsis(Style.new().width(width).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted)))
+    var st = micro_style(b, 12.0f, FontWeight.Medium, 0.4f, false)
+    var t = b.text(key, label, ellipsis(st.width(width).foreground(ColorToken.OnSurfaceMuted)))
     b.child(parent, t)
 }
 
@@ -324,22 +325,22 @@ func queue_metrics(vw : float) : QueueMetrics {
     var speed = UI_COL_SPEED
     var progress = UI_COL_PROGRESS
     var actions = UI_COL_ACTIONS
-    var gap = Space.MD
+    var gap = Space.SM
     if(vw < 1150.0f) {
-        status = 96.0f
-        size = 100.0f
-        speed = 104.0f
-        progress = 112.0f
+        status = 92.0f
+        size = 96.0f
+        speed = 100.0f
+        progress = 108.0f
     }
     // Narrow: short state words need little room, so most of the fixed-width
-    // budget returns to NAME. A 68 px pill fits every short state word and an
+    // budget returns to NAME. A 64 px pill fits every short state word and an
     // 8 px column gap is enough separation at this density.
     if(vw < 900.0f) {
-        status = 68.0f
-        size = 76.0f
-        speed = 76.0f
-        progress = 72.0f
-        gap = Space.SM
+        status = 64.0f
+        size = 72.0f
+        speed = 72.0f
+        progress = 68.0f
+        gap = Space.XS
     }
     // The row action area only collapses once the content column is actually
     // tight: at 1100 px the full action set still fits, and the UI test
@@ -384,6 +385,32 @@ func cdm_scale(b : &ViewBuilder) : float {
     var ts = b.frame_data.text_scale
     if(ts <= 0.0f) { ts = 1.0f }
     return ts
+}
+
+// A text style built from the role scale but with the details the design
+// language needs and TextRole cannot express: tabular figures for numeric
+// columns and a little tracking on the all-caps table header. Sizes stay in
+// the token scale (12 px caption / 13 px label) and honour text scale.
+func micro_style(b : &ViewBuilder, size : float, weight : FontWeight, spacing : float, tnum : bool) : Style {
+    var ts = cdm_scale(b)
+    return Style.new().text_style(TextStyle{
+        family : FontFamily.Ui,
+        family_name : string_view::make(""),
+        size : size * ts,
+        weight : weight,
+        italic : false,
+        line_height : 1.35f,
+        letter_spacing : spacing * ts,
+        features : TextFeatures{ligatures:false, tabular_numbers:tnum, slashed_zero:false, stylistic_set:0u8, raw_tags: zeroed<[0]u32>()},
+        tab_size : 4u8
+    })
+}
+
+// Hover/selected fades instead of hard swaps: a 120 ms ease-out matches the
+// design language's Fast motion token.
+func soft_state(b : &mut ViewBuilder, n : NodeId, st : WidgetState, s : Style) {
+    var spec = AnimationSpec{duration:Duration{ms:120.0f}, easing:Easing.EaseOut, delay:Duration{ms:0.0f}, repeat:0u32, alternate:false}
+    b.animate_state(n, st, s, spec)
 }
 
 func cdm_pad_button(b : &mut ViewBuilder, n : NodeId, size : ControlSize) {
@@ -450,7 +477,7 @@ func queue_name_width(vw : float) : float {
     var fixed = UI_TILE_SIZE + m.status + m.size + m.speed + m.progress + m.actions
     // Six inter-column gaps (tile, name, status, size, speed, progress,
     // actions = seven cells) plus the wrap/card padding and the divider.
-    var w = vw - m.sidebar - 59.0f - fixed - 6.0f * gap_px(m.gap)
+    var w = vw - m.sidebar - 55.0f - fixed - 6.0f * gap_px(m.gap)
     if(w < 64.0f) { w = 64.0f }
     return w
 }
@@ -460,7 +487,7 @@ func (app : &CdmUi) header_view(b : &mut ViewBuilder, parent : NodeId) {
     var vw = b.frame_data.viewport.size.width
     var wrap = b.column(key_of("cdm_header_wrap", 150u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_HEADER_HEIGHT)))
     b.child(parent, wrap)
-    var head = b.row(key_of("cdm_header", 100u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).padding(Insets{left:16.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.MD).align_items(Align.Center).background(ColorToken.SurfaceRaised))
+    var head = b.row(key_of("cdm_header", 100u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).padding(Insets{left:16.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.SM).align_items(Align.Center).background(ColorToken.SurfaceRaised))
     b.child(wrap, head)
 
     // Brand column is 200 px at full width so its right edge lines up with the
@@ -472,17 +499,17 @@ func (app : &CdmUi) header_view(b : &mut ViewBuilder, parent : NodeId) {
     if(compact) { brand_w = 24.0f }
     var brand = b.row(key_of("cdm_brand", 151u64), Style.new().width(Dim.Px(brand_w)).height(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
     b.child(head, brand)
-    var mark = b.row(key_of("cdm_brand_mark", 152u64), Style.new().width(Dim.Px(24.0f)).height(Dim.Px(24.0f)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.Primary).radius(Radius.SM))
+    var mark = b.row(key_of("cdm_brand_mark", 152u64), Style.new().width(Dim.Px(22.0f)).height(Dim.Px(22.0f)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.Primary).radius(Radius.MD))
     b.child(brand, mark)
     var mi = icon(b, key_of("cdm_brand_icon", 153u64), IconProps.make(cdm_icon(string_view::make("download")), "ChemicalDM", Space.SM, ColorToken.OnPrimary))
     b.child(mark, mi)
     if(!compact) {
-        var bn = b.text(key_of("cdm_brand_name", 154u64), "ChemicalDM", Style.new().text(TextRole.Label).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface).max_lines(1u16))
+        var bn = b.text(key_of("cdm_brand_name", 154u64), "ChemicalDM", Style.new().text(TextRole.Label).weight(FontWeight.Medium).foreground(ColorToken.OnSurface).max_lines(1u16))
         b.child(brand, bn)
     }
 
-    // Search shrinks before anything else: 320 px preferred, 160 px floor.
-    var swrap = b.row(key_of("cdm_search_wrap", 155u64), Style.new().width(Dim.Px(320.0f)).min_width(160.0f).max_width(320.0f).shrink(1.0f).align_items(Align.Center))
+    // Search shrinks before anything else: 280 px preferred, 160 px floor.
+    var swrap = b.row(key_of("cdm_search_wrap", 155u64), Style.new().width(Dim.Px(280.0f)).min_width(160.0f).max_width(280.0f).shrink(1.0f).align_items(Align.Center))
     b.child(head, swrap)
     // Empty label/hint keeps the field to one compact row; the placeholder is
     // the accessible name (SearchBox) and the clear affordance stays.
@@ -495,12 +522,12 @@ func (app : &CdmUi) header_view(b : &mut ViewBuilder, parent : NodeId) {
     b.child(head, actions)
     var add_btn = cdm_button(b, key_of("cdm_header_add", KEY_NS_STATIC + 1u64), ButtonProps.make("Add download", CommandId.make(CMD_ADD_OPEN), ButtonVariant.Primary, ControlSize.Sm, 0u32, false, false, "cdm_header_add"))
     b.child(actions, add_btn)
-    var vdiv = b.row(key_of("cdm_header_div", 156u64), Style.new().width(Dim.Px(1.0f)).height(Dim.Px(18.0f)).background(ColorToken.Border))
+    var vdiv = b.row(key_of("cdm_header_div", 156u64), Style.new().width(Dim.Px(1.0f)).height(Dim.Px(16.0f)).background(ColorToken.Border))
     b.child(actions, vdiv)
-    var _yt = app.icon_action(b, actions, key_of("cdm_header_yt_btn", KEY_NS_STATIC + 20u64), CommandId.make(CMD_YT_INFO), string_view::make("play"), string_view::make("YouTube download"), string_view::make("cdm_header_youtube"), 28.0f)
-    var _tl = app.icon_action(b, actions, key_of("cdm_header_tools_btn", KEY_NS_STATIC + 21u64), CommandId.make(CMD_TOOLS_INFO), string_view::make("download"), string_view::make("Tools"), string_view::make("cdm_header_tools"), 28.0f)
+    var _yt = app.icon_action(b, actions, key_of("cdm_header_yt_btn", KEY_NS_STATIC + 20u64), CommandId.make(CMD_YT_INFO), string_view::make("play"), string_view::make("YouTube download"), string_view::make("cdm_header_youtube"), 26.0f)
+    var _tl = app.icon_action(b, actions, key_of("cdm_header_tools_btn", KEY_NS_STATIC + 21u64), CommandId.make(CMD_TOOLS_INFO), string_view::make("download"), string_view::make("Tools"), string_view::make("cdm_header_tools"), 26.0f)
     app.theme_action(b, actions)
-    var _st = app.icon_action(b, actions, key_of("cdm_header_settings_btn", KEY_NS_STATIC + 22u64), CommandId.make(CMD_SETTINGS_OPEN), string_view::make("settings"), string_view::make("Settings"), string_view::make("cdm_header_settings"), 28.0f)
+    var _st = app.icon_action(b, actions, key_of("cdm_header_settings_btn", KEY_NS_STATIC + 22u64), CommandId.make(CMD_SETTINGS_OPEN), string_view::make("settings"), string_view::make("Settings"), string_view::make("cdm_header_settings"), 26.0f)
 
     var line = b.row(key_of("cdm_header_line", 157u64), Style.new().width(Dim.Fill()).height(Dim.Px(1.0f)).background(ColorToken.Border))
     b.child(wrap, line)
@@ -512,14 +539,14 @@ func (app : &CdmUi) header_view(b : &mut ViewBuilder, parent : NodeId) {
 func (app : &CdmUi) theme_action(b : &mut ViewBuilder, parent : NodeId) {
     var theme_label : string_view = "Dark"
     if(app.theme_dark) { theme_label = "Light" }
-    var n = b.row(key_of("cdm_header_theme", KEY_NS_STATIC + 5u64), Style.new().height(Dim.Px(28.0f)).padding(Insets{left:10.0f,top:0.0f,right:10.0f,bottom:0.0f}).align_items(Align.Center).justify(Justify.Center).radius(Radius.SM))
+    var n = b.row(key_of("cdm_header_theme", KEY_NS_STATIC + 5u64), Style.new().height(Dim.Px(26.0f)).padding(Insets{left:10.0f,top:0.0f,right:10.0f,bottom:0.0f}).align_items(Align.Center).justify(Justify.Center).radius(Radius.MD))
     b.child(parent, n)
     var t = b.text(key_of("cdm_header_theme_text", KEY_NS_STATIC + 6u64), theme_label, Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
     b.child(n, t)
     b.focusable(n, 0i32)
     b.command(n, CommandId.make(CMD_THEME_TOGGLE))
     b.test_id(n, "cdm_header_theme")
-    b.state_style(n, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
+    soft_state(b, n, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
     b.semantics(n, control_sem(Role.Button, "Toggle theme", false, false, false))
 }
 
@@ -538,7 +565,7 @@ func (app : &CdmUi) side_row(b : &mut ViewBuilder, parent : NodeId, idx : u64, l
         icon_fg = ColorToken.Primary
         count_fg = ColorToken.OnSurface
     }
-    var rs = Style.new().width(Dim.Fill()).height(Dim.Px(28.0f)).gap(Space.SM).align_items(Align.Center).background(bg).radius(Radius.SM)
+    var rs = Style.new().width(Dim.Fill()).height(Dim.Px(26.0f)).gap(Space.SM).align_items(Align.Center).background(bg).radius(Radius.MD)
     if(rail) { rs = rs.justify(Justify.Center) }
     else { rs = rs.padding(Insets{left:8.0f,top:0.0f,right:8.0f,bottom:0.0f}) }
     var row = b.row(key_of("cdm_side_row", KEY_NS_SIDEBAR + idx), rs)
@@ -559,12 +586,13 @@ func (app : &CdmUi) side_row(b : &mut ViewBuilder, parent : NodeId, idx : u64, l
     b.focusable(row, 0i32)
     if(cmd.is_valid()) { b.command(row, cmd) }
     if(tid.size() > 0u) { b.test_id(row, tid) }
+    if(!active) { soft_state(b, row, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken)) }
     b.semantics(row, control_sem(Role.ListItem, label, false, false, active))
 }
 
 func (app : &CdmUi) side_heading(b : &mut ViewBuilder, parent : NodeId, idx : u64, title : string_view, rail : bool) {
     if(rail) { return }
-    var h = b.text(key_of("cdm_side_heading", KEY_NS_SIDEBAR + idx), title, Style.new().height(Dim.Px(16.0f)).padding(Insets{left:8.0f,top:0.0f,right:8.0f,bottom:0.0f}).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted))
+    var h = b.text(key_of("cdm_side_heading", KEY_NS_SIDEBAR + idx), title, Style.new().height(Dim.Px(20.0f)).padding(Insets{left:8.0f,top:6.0f,right:8.0f,bottom:0.0f}).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted))
     b.child(parent, h)
 }
 
@@ -754,7 +782,7 @@ func (app : &CdmUi) content_head_view(b : &mut ViewBuilder, parent : NodeId, ord
     b.semantics(title, hs)
     b.child(head, title)
     var count_s = u32_to_string(order.size() as u32)
-    var pill = b.row(key_of("cdm_count_pill", 173u64), Style.new().height(Dim.Px(18.0f)).padding(Insets{left:5.0f,top:0.0f,right:5.0f,bottom:0.0f}).align_items(Align.Center).justify(Justify.Center).background(ColorToken.SurfaceSunken).radius(Radius.XS))
+    var pill = b.row(key_of("cdm_count_pill", 173u64), Style.new().height(Dim.Px(16.0f)).padding(Insets{left:5.0f,top:0.0f,right:5.0f,bottom:0.0f}).align_items(Align.Center).justify(Justify.Center).background(ColorToken.SurfaceSunken).radius(Radius.SM))
     b.child(head, pill)
     var cnt = b.text(key_of("cdm_count_text", 174u64), count_s.to_view(), Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
     b.child(pill, cnt)
@@ -840,7 +868,7 @@ func thin_segment_bar(b : &mut ViewBuilder, parent : NodeId, key : Key, seg : &S
 // The segment strip is always present (empty when hidden) so every row keeps
 // the same height whether or not it has per-segment dots.
 func (app : &CdmUi) progress_cell(b : &mut ViewBuilder, parent : NodeId, key : Key, slot : u32, st : int, down : i64, total : i64, segs : &vector<SegView>, tid : string_view, col_w : float, show_segments : bool) {
-    var col = b.column(key, Style.new().width(Dim.Px(col_w)).height(Dim.Px(24.0f)).gap(Space.XXS))
+    var col = b.column(key, Style.new().width(Dim.Px(col_w)).height(Dim.Px(22.0f)).gap(Space.XXS))
     b.child(parent, col)
     if(tid.size() > 0u) { b.test_id(col, tid) }
     var prow = b.row(key_of("cdm_prog_row", key.id()), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
@@ -857,7 +885,8 @@ func (app : &CdmUi) progress_cell(b : &mut ViewBuilder, parent : NodeId, key : K
     var pct_s = string()
     pct_s.append_integer(pct as bigint)
     pct_s.append_view("%")
-    var pt = b.text(key_of("cdm_prog_pct", key.id()), pct_s.to_view(), Style.new().width(Dim.Px(30.0f)).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
+    var pst = micro_style(b, 12.0f, FontWeight.Regular, 0.0f, true)
+    var pt = b.text(key_of("cdm_prog_pct", key.id()), pct_s.to_view(), pst.width(Dim.Px(30.0f)).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
     b.child(prow, pt)
     var srow = b.row(key_of("cdm_prog_segs", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(4.0f)).gap(Space.XXS))
     b.child(col, srow)
@@ -882,10 +911,12 @@ func (app : &CdmUi) progress_cell(b : &mut ViewBuilder, parent : NodeId, key : K
 func (app : &CdmUi) stat_cell(b : &mut ViewBuilder, parent : NodeId, key : Key, kid : u64, width : float, main : string_view, sub : string_view, sub_tone : ColorToken) {
     var c = b.column(key, Style.new().width(Dim.Px(width)).gap(Space.XXS))
     b.child(parent, c)
-    var m = b.text(key_of("cdm_stat_main", kid), main, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Label).foreground(ColorToken.OnSurface)))
+    var mst = micro_style(b, 13.0f, FontWeight.Medium, 0.0f, true)
+    var m = b.text(key_of("cdm_stat_main", kid), main, ellipsis(mst.width(Dim.Fill()).foreground(ColorToken.OnSurface)))
     b.child(c, m)
     if(sub.size() > 0u) {
-        var s = b.text(key_of("cdm_stat_sub", kid), sub, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(sub_tone)))
+        var sst = micro_style(b, 12.0f, FontWeight.Regular, 0.0f, true)
+        var s = b.text(key_of("cdm_stat_sub", kid), sub, ellipsis(sst.width(Dim.Fill()).foreground(sub_tone)))
         b.child(c, s)
     }
 }
@@ -952,12 +983,12 @@ func (app : &CdmUi) row_view(b : &mut ViewBuilder, root : NodeId, parent : NodeI
     var sk = slot as u64
     var vw = b.frame_data.viewport.size.width
     var m = queue_metrics(vw)
-    var row = b.row(key_of("cdm_row", sk), Style.new().width(Dim.Fill()).height(Dim.Px(UI_QUEUE_ROW_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(m.gap).align_items(Align.Center).background(ColorToken.SurfaceRaised).clip(true))
+    var row = b.row(key_of("cdm_row", sk), Style.new().width(Dim.Fill()).height(Dim.Px(UI_QUEUE_ROW_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:8.0f,bottom:0.0f}).gap(m.gap).align_items(Align.Center).background(ColorToken.SurfaceRaised).clip(true))
     b.child(parent, row)
-    b.state_style(row, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
+    soft_state(b, row, WidgetState.Hover, Style.new().background(ColorToken.SurfaceSunken))
 
     // File-type tile.
-    var tile = b.row(key_of("cdm_row_tile", sk), Style.new().width(Dim.Px(UI_TILE_SIZE)).height(Dim.Px(UI_TILE_SIZE)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.SurfaceSunken).radius(Radius.SM))
+    var tile = b.row(key_of("cdm_row_tile", sk), Style.new().width(Dim.Px(UI_TILE_SIZE)).height(Dim.Px(UI_TILE_SIZE)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.SurfaceSunken).radius(Radius.MD))
     b.child(row, tile)
     var cat = unsafe(it.category)
     var ti = icon(b, key_of("cdm_row_tile_icon", sk), IconProps.make(cdm_icon(category_icon(cat)), "File", Space.SM, ColorToken.OnSurfaceMuted))
@@ -968,7 +999,7 @@ func (app : &CdmUi) row_view(b : &mut ViewBuilder, root : NodeId, parent : NodeI
     var name_col = b.column(key_of("cdm_row_name_col", sk), Style.new().width(Dim.Px(name_w)).gap(Space.XXS).clip(true))
     b.child(row, name_col)
     var dn = unsafe(it.display_filename())
-    var name = b.text(key_of("cdm_row_name", sk), dn.to_view(), ellipsis(Style.new().width(Dim.Px(name_w)).text(TextRole.Label).weight(FontWeight.Semibold).foreground(ColorToken.OnSurface)))
+    var name = b.text(key_of("cdm_row_name", sk), dn.to_view(), ellipsis(Style.new().width(Dim.Px(name_w)).text(TextRole.Label).foreground(ColorToken.OnSurface)))
     b.child(name_col, name)
     var segs = parse_segments_json(unsafe(it.segments_json.to_view()))
     var meta = string()
@@ -1067,9 +1098,9 @@ func (app : &CdmUi) row_view(b : &mut ViewBuilder, root : NodeId, parent : NodeI
 // Empty queue: a quiet centered block inside the same raised card the table
 // uses, with one primary action and a supported-protocol hint.
 func (app : &CdmUi) empty_queue_view(b : &mut ViewBuilder, parent : NodeId) {
-    var wrap = b.column(key_of("cdm_empty_wrap", 178u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).padding(Insets{left:16.0f,top:0.0f,right:16.0f,bottom:12.0f}))
+    var wrap = b.column(key_of("cdm_empty_wrap", 178u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).padding(Insets{left:16.0f,top:0.0f,right:16.0f,bottom:8.0f}))
     b.child(parent, wrap)
-    var card = b.column(key_of("cdm_empty", 107u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).justify(Justify.Center).padding_all(Space.XL).background(ColorToken.SurfaceRaised).border(Border{width:1.0f,color:ColorToken.Border}).radius(Radius.MD))
+    var card = b.column(key_of("cdm_empty", 107u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).justify(Justify.Center).padding_all(Space.LG).background(ColorToken.SurfaceRaised).border(Border{width:1.0f,color:ColorToken.Border}).radius(Radius.LG))
     b.test_id(card, "cdm_empty")
     b.child(wrap, card)
     // align_items(Center) does not center intrinsic children in this layout, so
@@ -1091,7 +1122,7 @@ func (app : &CdmUi) empty_queue_view(b : &mut ViewBuilder, parent : NodeId) {
     if(block_w < 120.0f) { block_w = 120.0f }
     var block = b.column(key_of("cdm_empty_block", 204u64), Style.new().width(Dim.Px(block_w)).gap(Space.SM))
     b.child(center_row, block)
-    var tile = b.row(key_of("cdm_empty_tile", 197u64), Style.new().width(Dim.Px(48.0f)).height(Dim.Px(48.0f)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.Selection).radius(Radius.MD))
+    var tile = b.row(key_of("cdm_empty_tile", 197u64), Style.new().width(Dim.Px(40.0f)).height(Dim.Px(40.0f)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.Selection).radius(Radius.MD))
     b.child(block, tile)
     var ic = icon(b, key_of("cdm_empty_icon", 198u64), IconProps.make(cdm_icon(string_view::make("download")), "Downloads", Space.LG, ColorToken.Primary))
     b.child(tile, ic)
@@ -1125,7 +1156,7 @@ func (app : &CdmUi) empty_queue_view(b : &mut ViewBuilder, parent : NodeId) {
 // to size the windowed row range (overscan absorbs any error).
 func queue_viewport_h(b : &ViewBuilder) : float {
     var vh = b.frame_data.viewport.size.height
-    var h = vh - UI_HEADER_HEIGHT - UI_CONTENT_HEAD_HEIGHT - UI_STATUS_HEIGHT - UI_TABLE_HEAD_HEIGHT - 36.0f - 12.0f - 2.0f
+    var h = vh - UI_HEADER_HEIGHT - UI_CONTENT_HEAD_HEIGHT - UI_STATUS_HEIGHT - UI_TABLE_HEAD_HEIGHT - 1.0f - 32.0f - 8.0f - 2.0f
     if(h < 40.0f) { h = 40.0f }
     return h
 }
@@ -1148,21 +1179,23 @@ func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : Nod
         app.empty_queue_view(b, parent)
         return
     }
-    var wrap = b.column(key_of("cdm_queue_wrap", 179u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).padding(Insets{left:16.0f,top:0.0f,right:16.0f,bottom:12.0f}))
+    var wrap = b.column(key_of("cdm_queue_wrap", 179u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).padding(Insets{left:16.0f,top:0.0f,right:16.0f,bottom:8.0f}))
     b.child(parent, wrap)
     // No elevation on this card: it covers the whole queue surface and its
     // shadow was re-rasterized on every scroll frame -- measured at 2x it was
     // ~85% of the frame's paint time (paint fell from ~0.6-1.0 s to
     // ~65-150 ms without it). The 1 px border separates it from the page.
-    var card = b.column(key_of("cdm_queue_card", 180u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).background(ColorToken.SurfaceRaised).border(Border{width:1.0f,color:ColorToken.Border}).radius(Radius.MD).clip(true))
+    var card = b.column(key_of("cdm_queue_card", 180u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).background(ColorToken.SurfaceRaised).border(Border{width:1.0f,color:ColorToken.Border}).radius(Radius.LG).clip(true))
     b.test_id(card, "cdm_queue_card")
     b.child(wrap, card)
 
     // Column header.
     var vw = b.frame_data.viewport.size.width
     var m = queue_metrics(vw)
-    var cols = b.row(key_of("cdm_table_head", 181u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_TABLE_HEAD_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(m.gap).align_items(Align.Center).background(ColorToken.SurfaceSunken).border(Border{width:1.0f,color:ColorToken.Border}))
+    var cols = b.row(key_of("cdm_table_head", 181u64), Style.new().width(Dim.Fill()).height(Dim.Px(UI_TABLE_HEAD_HEIGHT)).padding(Insets{left:12.0f,top:0.0f,right:8.0f,bottom:0.0f}).gap(m.gap).align_items(Align.Center).background(ColorToken.SurfaceSunken))
     b.child(card, cols)
+    var th_line = b.row(key_of("cdm_table_head_line", 210u64), Style.new().width(Dim.Fill()).height(Dim.Px(1.0f)).background(ColorToken.Border))
+    b.child(card, th_line)
     var c0 = b.row(key_of("cdm_th_tile", 182u64), Style.new().width(Dim.Px(UI_TILE_SIZE)))
     b.child(cols, c0)
     micro_label(b, cols, key_of("cdm_th_name", 183u64), "NAME", Dim.Px(queue_name_width(vw)))
@@ -1231,7 +1264,7 @@ func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : Nod
         if(ost == STATE_DONE) { done = done + 1u32 }
         j = j + 1u
     }
-    var foot = b.row(key_of("cdm_queue_foot", 189u64), Style.new().width(Dim.Fill()).height(Dim.Px(36.0f)).padding(Insets{left:12.0f,top:0.0f,right:12.0f,bottom:0.0f}).gap(Space.SM).align_items(Align.Center).background(ColorToken.SurfaceRaised))
+    var foot = b.row(key_of("cdm_queue_foot", 189u64), Style.new().width(Dim.Fill()).height(Dim.Px(32.0f)).padding(Insets{left:12.0f,top:0.0f,right:8.0f,bottom:0.0f}).gap(Space.SM).align_items(Align.Center).background(ColorToken.SurfaceRaised))
     b.child(card, foot)
     var fsum = string()
     fsum.append_uinteger(order.size() as ubigint)
@@ -1281,12 +1314,14 @@ func (app : &CdmUi) status_view(b : &mut ViewBuilder, parent : NodeId, items : &
     b.child(parent, wrap)
     var line = b.row(key_of("cdm_status_line", 193u64), Style.new().width(Dim.Fill()).height(Dim.Px(1.0f)).background(ColorToken.Border))
     b.child(wrap, line)
-    var bar = b.row(key_of("cdm_statusbar", 110u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).padding(Insets{left:12.0f,top:0.0f,right:10.0f,bottom:0.0f}).gap(Space.SM).align_items(Align.Center).background(ColorToken.SurfaceRaised))
+    var bar = b.row(key_of("cdm_statusbar", 110u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).padding(Insets{left:12.0f,top:0.0f,right:8.0f,bottom:0.0f}).gap(Space.SM).align_items(Align.Center).background(ColorToken.SurfaceRaised))
     b.test_id(bar, "cdm_statusbar")
     b.semantics(bar, kit_sem(Role.Status, "Status bar"))
     b.child(wrap, bar)
 
-    var live = b.row(key_of("cdm_status_live", 194u64), Style.new().width(Dim.Px(6.0f)).height(Dim.Px(6.0f)).radius(Radius.Full).background(ColorToken.Success))
+    var live_tone = ColorToken.BorderStrong
+    if(active > 0u32) { live_tone = ColorToken.Success }
+    var live = b.row(key_of("cdm_status_live", 194u64), Style.new().width(Dim.Px(6.0f)).height(Dim.Px(6.0f)).radius(Radius.Full).background(live_tone))
     b.child(bar, live)
     var s_active = string(); s_active.append_uinteger(active as ubigint); s_active.append_view(" active")
     status_text(b, bar, 1u64, s_active.to_view(), ColorToken.OnSurfaceMuted)
@@ -1362,15 +1397,14 @@ public struct CdmDialogHandle {
 
 func cdm_dialog(b : &mut ViewBuilder, key : Key, title : string_view, description : string_view,
                 actions : &[DialogAction], close_cmd : CommandId, width : float,
-                body_height : float, danger : bool, role : Role, test_id : string_view,
-                scroll_hint : bool) : CdmDialogHandle {
+                body_height : float, danger : bool, role : Role, test_id : string_view) : CdmDialogHandle {
     var ov = b.overlay(key, OverlayLayer.Dialog, Option.None<NodeId>())
     b.style(ov, Style.new().width(Dim.Fill()).height(Dim.Fill()).background(ColorToken.Scrim).padding_all(Space.LG).align_items(Align.Center).justify(Justify.Center))
     b.overlay_options(ov, OverlayPlacement.AnchorStart, 0.0f, false, false, true)
 
     var edge = ColorToken.BorderStrong
     if(danger) { edge = ColorToken.Danger }
-    var panel = b.column(key_of("cdm_dlg_panel", key.id()), Style.new().width(Dim.Px(width)).max_width(width).align_self(Align.Center).background(ColorToken.SurfaceOverlay).border(Border{width:1.0f,color:edge}).radius(Radius.LG).shadow(Elevation.High).padding_all(Space.LG).gap(Space.SM))
+    var panel = b.column(key_of("cdm_dlg_panel", key.id()), Style.new().width(Dim.Px(width)).max_width(width).align_self(Align.Center).background(ColorToken.SurfaceOverlay).border(Border{width:1.0f,color:edge}).radius(Radius.LG).shadow(Elevation.Medium).padding_all(Space.LG).gap(Space.SM))
     b.child(ov, panel)
 
     var head = b.row(key_of("cdm_dlg_head", key.id()), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Start).justify(Justify.SpaceBetween))
@@ -1384,7 +1418,7 @@ func cdm_dialog(b : &mut ViewBuilder, key : Key, title : string_view, descriptio
         b.child(titles, dn)
     }
     if(close_cmd.is_valid()) {
-        var x = b.row(key_of("cdm_dlg_close", key.id()), Style.new().width(Dim.Px(24.0f)).height(Dim.Px(24.0f)).align_items(Align.Center).justify(Justify.Center).radius(Radius.SM))
+        var x = b.row(key_of("cdm_dlg_close", key.id()), Style.new().width(Dim.Px(24.0f)).height(Dim.Px(24.0f)).align_items(Align.Center).justify(Justify.Center).radius(Radius.MD))
         b.child(head, x)
         var xi = icon(b, key_of("cdm_dlg_close_icon", key.id()), IconProps.make(cdm_icon(string_view::make("x")), "Close", Space.SM, ColorToken.OnSurfaceMuted))
         b.child(x, xi)
@@ -1396,31 +1430,14 @@ func cdm_dialog(b : &mut ViewBuilder, key : Key, title : string_view, descriptio
 
     var body = zeroed<NodeId>()
     if(body_height > 0.0f) {
-        // The scroll body and its affordance share one relative box: the
-        // chevron is absolutely pinned to the body's bottom edge, so it can
-        // never float as a stray row between the body and the footer.
-        var body_wrap = b.column(key_of("cdm_dlg_body_wrap", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(body_height)))
-        b.child(panel, body_wrap)
-        body = b.scroll(key_of("cdm_dlg_body", key.id()), Style.new().width(Dim.Fill()).height(Dim.Fill()), Axis.Vertical)
-        b.child(body_wrap, body)
-        if(scroll_hint) {
-            // The UI library draws no scrollbar, so a quiet chevron marks the
-            // scrollable area. A pill behind it keeps it legible over text.
-            // Absolute placement in this layout honours top/left only, so the
-            // bottom edge is expressed as an explicit top offset instead of
-            // Position.Absolute's bottom inset.
-            var hint = b.row(key_of("cdm_dlg_scroll_hint", key.id()), Style.new().width(Dim.Percent(1.0f)).height(Dim.Px(16.0f)).position(Position.Absolute(Dim.Px(body_height - 16.0f), Dim.Px(0.0f), Dim.Px(0.0f), Dim.Px(0.0f))).align_items(Align.End).justify(Justify.Center))
-            b.child(body_wrap, hint)
-            var pill = b.row(key_of("cdm_dlg_scroll_pill", key.id()), Style.new().width(Dim.Px(28.0f)).height(Dim.Px(14.0f)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.SurfaceOverlay).radius(Radius.Full))
-            b.child(hint, pill)
-            var hi = icon(b, key_of("cdm_dlg_scroll_icon", key.id()), IconProps.make(cdm_icon(string_view::make("chevron-down")), "Scroll for more", Space.XS, ColorToken.OnSurfaceFaint))
-            b.child(pill, hi)
-            b.semantics(hint, kit_sem(Role.Image, "Scroll for more"))
-            b.test_id(hint, "cdm_dlg_scroll_hint")
-        }
+        // The scroll body owns its own quiet overlay scrollbar (painted by the
+        // ui library from layout geometry), so no separate chevron affordance
+        // is needed here.
+        body = b.scroll(key_of("cdm_dlg_body", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(body_height)), Axis.Vertical)
+        b.child(panel, body)
     }
 
-    var actions_row = b.row(key_of("cdm_dlg_actions", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(32.0f)).gap(Space.SM).align_items(Align.Center).justify(Justify.End))
+    var actions_row = b.row(key_of("cdm_dlg_actions", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(30.0f)).gap(Space.SM).align_items(Align.Center).justify(Justify.End))
     b.child(panel, actions_row)
     var i : size_t = 0u
     while(i < actions.size()) {
@@ -1442,7 +1459,7 @@ func cdm_dialog(b : &mut ViewBuilder, key : Key, title : string_view, descriptio
 // and the controls stacked underneath. The kit FormSection uses a 16 px H4,
 // which would compete with the dialog title; this keeps sections subordinate.
 func dlg_section(b : &mut ViewBuilder, parent : NodeId, key : Key, title : string_view, desc : string_view, tid : string_view) : NodeId {
-    var sec = b.column(key, Style.new().width(Dim.Fill()).gap(Space.XS))
+    var sec = b.column(key, Style.new().width(Dim.Fill()).gap(Space.SM))
     b.child(parent, sec)
     var titles = b.column(key_of("cdm_sec_titles", key.id()), Style.new().width(Dim.Fill()).gap(Space.XXS))
     b.child(sec, titles)
@@ -1479,9 +1496,9 @@ func (app : &CdmUi) field_pair(b : &mut ViewBuilder, parent : NodeId, cell_w : f
 // Switch caps its label at 220 px, so the track floats mid-row in a 520 px
 // dialog instead of lining up with the other controls.
 func (app : &CdmUi) toggle_row(b : &mut ViewBuilder, parent : NodeId, key : Key, label : string_view, checked : bool, cmd : u32, tid : string_view) {
-    var row = b.row(key, Style.new().width(Dim.Fill()).height(Dim.Px(32.0f)).gap(Space.SM).align_items(Align.Center).radius(Radius.SM))
+    var row = b.row(key, Style.new().width(Dim.Fill()).height(Dim.Px(30.0f)).gap(Space.SM).align_items(Align.Center).radius(Radius.MD))
     b.child(parent, row)
-    var t = b.text(key_of("cdm_toggle_label", key.id()), label, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface)))
+    var t = b.text(key_of("cdm_toggle_label", key.id()), label, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Label).foreground(ColorToken.OnSurface)))
     b.child(row, t)
     var track_bg = ColorToken.BorderStrong
     if(checked) { track_bg = ColorToken.Primary }
@@ -1505,7 +1522,7 @@ func (app : &CdmUi) toggle_row(b : &mut ViewBuilder, parent : NodeId, key : Key,
 func (app : &CdmUi) segment_row(b : &mut ViewBuilder, parent : NodeId, key : Key, label : string_view, opts : &[string_view], selected : u32, base : u32, tid : string_view) {
     var row = b.row(key, Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
     b.child(parent, row)
-    var t = b.text(key_of("cdm_seg_label", key.id()), label, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface)))
+    var t = b.text(key_of("cdm_seg_label", key.id()), label, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Label).foreground(ColorToken.OnSurface)))
     b.child(row, t)
     var seg = segmented_control(b, key_of("cdm_seg", key.id()), SegmentedControlProps.make(opts, selected, CommandId.make(base), false, tid))
     cdm_pad_segment(b, key_of("cdm_seg", key.id()), opts.size(), ControlSize.Sm)
@@ -1517,7 +1534,7 @@ func (app : &CdmUi) category_row(b : &mut ViewBuilder, parent : NodeId, id : u64
     opts.push("Other"); opts.push("Documents"); opts.push("Programs"); opts.push("Video"); opts.push("Music"); opts.push("Compressed")
     var row = b.row(key_of("cdm_cat_row", id), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
     b.child(parent, row)
-    var lbl = b.text(key_of("cdm_cat_label", id), "Category", Style.new().width(Dim.Px(72.0f)).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16))
+    var lbl = b.text(key_of("cdm_cat_label", id), "Category", Style.new().width(Dim.Px(72.0f)).text(TextRole.Label).foreground(ColorToken.OnSurface).max_lines(1u16))
     b.child(row, lbl)
     var seg = segmented_control(b, key_of("cdm_cat_seg", id), SegmentedControlProps.make(opts.as_span(), selected as u32, CommandId.make(base), false, tid))
     cdm_pad_segment(b, key_of("cdm_cat_seg", id), opts.size(), ControlSize.Sm)
@@ -1549,9 +1566,9 @@ func (app : &CdmUi) add_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var bh = vh - 170.0f
     if(bh < 160.0f) { bh = 160.0f }
     if(bh > 480.0f) { bh = 480.0f }
-    var d = cdm_dialog(b, key_of("cdm_add_dialog", 111u64), "Add download", "Queue a new download from a link.", acts.as_span(), CommandId.make(CMD_ADD_CANCEL), dw, bh, false, Role.Dialog, "cdm_add_dialog", bh < 480.0f)
+    var d = cdm_dialog(b, key_of("cdm_add_dialog", 111u64), "Add download", "Queue a new download from a link.", acts.as_span(), CommandId.make(CMD_ADD_CANCEL), dw, bh, false, Role.Dialog, "cdm_add_dialog")
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_add_form", 112u64), Style.new().width(Dim.Fill()).padding(Insets{left:0.0f,top:0.0f,right:4.0f,bottom:24.0f}).gap(Space.XS))
+    var col = b.column(key_of("cdm_add_form", 112u64), Style.new().width(Dim.Fill()).padding(Insets{left:0.0f,top:0.0f,right:4.0f,bottom:12.0f}).gap(Space.SM))
     b.child(d.body, col)
 
     var link = dlg_section(b, col, key_of("cdm_add_sec_link", 4200u64), "Link", "HTTP, HTTPS, FTP and YouTube links are accepted.", "")
@@ -1581,9 +1598,9 @@ func (app : &CdmUi) edit_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var bh = vh - 170.0f
     if(bh < 160.0f) { bh = 160.0f }
     if(bh > 380.0f) { bh = 380.0f }
-    var d = cdm_dialog(b, key_of("cdm_edit_dialog", 130u64), "Edit download", "Only stopped items can be edited.", acts.as_span(), CommandId.make(CMD_EDIT_CANCEL), dw, bh, false, Role.Dialog, "cdm_edit_dialog", bh < 380.0f)
+    var d = cdm_dialog(b, key_of("cdm_edit_dialog", 130u64), "Edit download", "Only stopped items can be edited.", acts.as_span(), CommandId.make(CMD_EDIT_CANCEL), dw, bh, false, Role.Dialog, "cdm_edit_dialog")
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_edit_form", 131u64), Style.new().width(Dim.Fill()).padding(Insets{left:0.0f,top:0.0f,right:4.0f,bottom:24.0f}).gap(Space.XS))
+    var col = b.column(key_of("cdm_edit_form", 131u64), Style.new().width(Dim.Fill()).padding(Insets{left:0.0f,top:0.0f,right:4.0f,bottom:12.0f}).gap(Space.SM))
     b.child(d.body, col)
 
     var dest = dlg_section(b, col, key_of("cdm_edit_sec_dest", 4300u64), "Destination", "Leave a field empty to keep the current value.", "")
@@ -1610,9 +1627,9 @@ func (app : &CdmUi) change_url_dialog_view(b : &mut ViewBuilder, root : NodeId) 
     var bh = vh - 190.0f
     if(bh < 140.0f) { bh = 140.0f }
     if(bh > 300.0f) { bh = 300.0f }
-    var d = cdm_dialog(b, key_of("cdm_change_dialog", 140u64), "Change URL", "Point this download at a fresh link.", acts.as_span(), CommandId.make(CMD_CHANGE_CANCEL), dw, bh, false, Role.Dialog, "cdm_change_dialog", bh < 300.0f)
+    var d = cdm_dialog(b, key_of("cdm_change_dialog", 140u64), "Change URL", "Point this download at a fresh link.", acts.as_span(), CommandId.make(CMD_CHANGE_CANCEL), dw, bh, false, Role.Dialog, "cdm_change_dialog")
     b.child(root, d.root)
-    var col = b.column(key_of("cdm_change_form", 141u64), Style.new().width(Dim.Fill()).padding(Insets{left:0.0f,top:0.0f,right:4.0f,bottom:24.0f}).gap(Space.SM))
+    var col = b.column(key_of("cdm_change_form", 141u64), Style.new().width(Dim.Fill()).padding(Insets{left:0.0f,top:0.0f,right:4.0f,bottom:12.0f}).gap(Space.SM))
     b.child(d.body, col)
 
     // Current file / downloaded bytes / URL come from the live snapshot.
@@ -1628,7 +1645,7 @@ func (app : &CdmUi) change_url_dialog_view(b : &mut ViewBuilder, root : NodeId) 
         }
     }
     var cur = dlg_section(b, col, key_of("cdm_change_sec_cur", 4400u64), "Current download", "Progress is kept when the new link resumes the same file.", "")
-    var card = b.column(key_of("cdm_change_card", 4401u64), Style.new().width(Dim.Fill()).padding_all(Space.SM).gap(Space.XXS).background(ColorToken.SurfaceSunken).radius(Radius.SM))
+    var card = b.column(key_of("cdm_change_card", 4401u64), Style.new().width(Dim.Fill()).padding_all(Space.SM).gap(Space.XXS).background(ColorToken.SurfaceSunken).radius(Radius.MD))
     b.child(cur, card)
     var l1 = b.text(key_of("cdm_change_file", 142u64), info_file.to_view(), ellipsis(Style.new().width(Dim.Fill()).text(TextRole.BodyStrong).foreground(ColorToken.OnSurface)))
     b.child(card, l1)
@@ -1655,7 +1672,7 @@ func (app : &CdmUi) confirm_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var vw = b.frame_data.viewport.size.width
     var dw = 440.0f
     if(dw > vw - 32.0f) { dw = vw - 32.0f }
-    var d = cdm_dialog(b, key_of("cdm_confirm_dialog", 146u64), app.confirm_title.to_view(), app.confirm_desc.to_view(), acts.as_span(), CommandId.make(CMD_CONFIRM_CANCEL), dw, 0.0f, true, Role.AlertDialog, "cdm_confirm_dialog", false)
+    var d = cdm_dialog(b, key_of("cdm_confirm_dialog", 146u64), app.confirm_title.to_view(), app.confirm_desc.to_view(), acts.as_span(), CommandId.make(CMD_CONFIRM_CANCEL), dw, 0.0f, true, Role.AlertDialog, "cdm_confirm_dialog")
     b.child(root, d.root)
 }
 
@@ -1826,10 +1843,10 @@ func (app : &CdmUi) settings_dialog_view(b : &mut ViewBuilder, root : NodeId) {
     var bh = vh - 170.0f
     if(bh < 160.0f) { bh = 160.0f }
     if(bh > 640.0f) { bh = 640.0f }
-    var d = cdm_dialog(b, key_of("cdm_settings_dialog", 117u64), "Settings", "Changes apply immediately and are saved to disk.", acts.as_span(), CommandId.make(CMD_SETTINGS_CANCEL), dw, bh, false, Role.Dialog, "cdm_settings_dialog", true)
+    var d = cdm_dialog(b, key_of("cdm_settings_dialog", 117u64), "Settings", "Changes apply immediately and are saved to disk.", acts.as_span(), CommandId.make(CMD_SETTINGS_CANCEL), dw, bh, false, Role.Dialog, "cdm_settings_dialog")
     b.child(root, d.root)
     b.test_id(d.body, "cdm_settings_body")
-    var col = b.column(key_of("cdm_settings_form", 118u64), Style.new().width(Dim.Fill()).padding(Insets{left:0.0f,top:0.0f,right:4.0f,bottom:24.0f}).gap(Space.LG))
+    var col = b.column(key_of("cdm_settings_form", 118u64), Style.new().width(Dim.Fill()).padding(Insets{left:0.0f,top:0.0f,right:4.0f,bottom:12.0f}).gap(Space.MD))
     b.child(d.body, col)
 
     app.settings_general(b, col)

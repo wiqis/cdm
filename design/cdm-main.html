@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ChemicalDM - main window design</title>
+<style>
+  :root{
+    --surface:#F8FAFC; --raised:#FFFFFF; --sunken:#F1F5F9; --overlay:#FFFFFF;
+    --on:#0F172A; --muted:#475569; --faint:#64748B;
+    --primary:#2563EB; --on-primary:#FFFFFF;
+    --danger:#DC2626; --success:#15803D; --warning:#B45309;
+    --border:#E2E8F0; --border-strong:#CBD5E1; --selection:#DBEAFE;
+    --scrim:rgba(15,23,42,.45);
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  .dark{
+    --surface:#0B1220; --raised:#111827; --sunken:#020617; --overlay:#111827;
+    --on:#F8FAFC; --muted:#CBD5E1; --faint:#94A3B8;
+    --primary:#60A5FA; --on-primary:#0B1220;
+    --danger:#F87171; --success:#4ADE80; --warning:#FBBF24;
+    --border:#1F2937; --border-strong:#334155; --selection:#1E3A8A;
+    --scrim:rgba(0,0,0,.6);
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; background:#E2E8F0; font-family:var(--font); color:#0F172A; }
+  .page{ padding:24px; display:flex; flex-direction:column; gap:28px; align-items:flex-start; }
+  .group{ display:flex; flex-direction:column; gap:10px; }
+  .group h2{ font-size:13px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:#64748B; margin:0; }
+  .pair{ display:flex; gap:24px; align-items:flex-start; }
+
+  /* ---------- the app frame ---------- */
+  .app{
+    width:1280px; height:800px; background:var(--surface); color:var(--on);
+    display:flex; flex-direction:column; overflow:hidden;
+    font-size:13px; line-height:18px;
+    border:1px solid var(--border-strong); border-radius:10px;
+  }
+  .app.compact{ width:734px; height:397px; font-size:12px; line-height:16px; }
+
+  /* header: 44px */
+  .hdr{ height:44px; flex:none; display:flex; align-items:center; gap:8px;
+        padding:0 12px 0 16px; background:var(--raised); border-bottom:1px solid var(--border); }
+  .brand{ width:200px; display:flex; align-items:center; gap:8px; flex:none; }
+  .compact .brand{ width:24px; }
+  .mark{ width:22px; height:22px; border-radius:6px; background:var(--primary); color:var(--on-primary);
+         display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:600; flex:none; }
+  .wordmark{ font-size:13px; font-weight:500; letter-spacing:.01em; white-space:nowrap; }
+  .compact .wordmark{ display:none; }
+  .search{ width:280px; height:28px; flex:0 1 280px; min-width:160px; display:flex; align-items:center;
+           gap:6px; padding:0 10px; border:1px solid var(--border); border-radius:6px;
+           background:var(--raised); color:var(--faint); font-size:13px; }
+  .compact .search{ width:160px; flex-basis:160px; }
+  .hdr-actions{ margin-left:auto; display:flex; align-items:center; gap:4px; }
+  .vdiv{ width:1px; height:16px; background:var(--border); margin:0 4px; }
+  .btn{ height:28px; padding:0 12px; border:1px solid transparent; border-radius:6px;
+        display:inline-flex; align-items:center; justify-content:center; gap:6px;
+        font:500 13px/1 var(--font); cursor:default; white-space:nowrap; }
+  .btn.primary{ background:var(--primary); color:var(--on-primary); }
+  .btn.ghost{ background:transparent; color:var(--primary); }
+  .btn.secondary{ background:var(--raised); color:var(--on); border-color:var(--border-strong); }
+  .btn.danger{ background:var(--danger); color:#fff; }
+  .ibtn{ width:26px; height:26px; border:0; border-radius:6px; background:transparent; color:var(--muted);
+         display:inline-flex; align-items:center; justify-content:center; font-size:13px; }
+  .ibtn:hover{ background:var(--sunken); }
+  .theme{ height:26px; padding:0 10px; border-radius:6px; display:inline-flex; align-items:center;
+          color:var(--muted); font-size:12px; }
+
+  /* body */
+  .body{ flex:1; display:flex; min-height:0; }
+  .side{ width:216px; flex:none; background:var(--raised); border-right:1px solid var(--border);
+         padding:8px 8px 8px; display:flex; flex-direction:column; gap:2px; overflow:hidden; }
+  .compact .side{ width:132px; }
+  .side-h{ height:20px; padding:6px 8px 0; font-size:12px; color:var(--muted); letter-spacing:.01em; }
+  .nav{ height:26px; border-radius:6px; display:flex; align-items:center; gap:8px; padding:0 8px;
+        color:var(--muted); font-size:12px; }
+  .nav .ic{ width:14px; text-align:center; flex:none; }
+  .nav .lbl{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .nav .cnt{ font-variant-numeric:tabular-nums; }
+  .nav.active{ background:var(--selection); color:var(--on); }
+  .nav.active .ic{ color:var(--primary); }
+  .side-foot{ margin-top:auto; padding-top:8px; border-top:1px solid var(--border);
+              display:flex; flex-direction:column; gap:8px; font-size:12px; color:var(--muted); }
+  .switch-row{ display:flex; align-items:center; gap:4px; }
+  .switch-row .lbl{ flex:1; }
+  .sw{ width:28px; height:16px; border-radius:999px; background:var(--border-strong); padding:2px; display:flex; }
+  .sw i{ width:12px; height:12px; border-radius:50%; background:var(--raised); display:block; }
+  .sw.on{ background:var(--primary); justify-content:flex-end; }
+  .sw.on i{ background:var(--on-primary); }
+  .meter{ height:3px; border-radius:999px; background:var(--sunken); overflow:hidden; }
+  .meter i{ display:block; height:100%; width:62%; background:var(--primary); border-radius:999px; }
+  .path{ display:flex; align-items:center; gap:4px; min-width:0; }
+  .path span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  .main{ flex:1; min-width:0; display:flex; flex-direction:column; }
+
+  /* content head: 40px */
+  .head{ height:40px; flex:none; display:flex; align-items:center; gap:8px; padding:0 16px; }
+  .title{ font-size:16px; line-height:24px; font-weight:600; letter-spacing:-.01em; white-space:nowrap; }
+  .count{ height:16px; padding:0 5px; border-radius:4px; background:var(--sunken); color:var(--muted);
+          font-size:12px; display:inline-flex; align-items:center; font-variant-numeric:tabular-nums; }
+  .spacer{ flex:1; }
+  .seg{ height:26px; display:inline-flex; align-items:center; background:var(--sunken); border-radius:6px; padding:2px; gap:2px; }
+  .seg b{ height:22px; padding:0 9px; border-radius:4px; display:inline-flex; align-items:center;
+          font:500 12px/1 var(--font); color:var(--muted); }
+  .seg b.on{ background:var(--raised); color:var(--on); box-shadow:0 1px 2px rgba(15,23,42,.08); }
+  .seg.plain{ background:transparent; padding:0; }
+  .seg.plain b.on{ box-shadow:none; background:transparent; color:var(--on); }
+  .sort{ font-size:12px; color:var(--muted); padding:0 4px; }
+
+  /* queue card */
+  .card{ margin:0 16px 8px; flex:1; min-height:0; border:1px solid var(--border); border-radius:8px;
+         background:var(--raised); display:flex; flex-direction:column; overflow:hidden; }
+  .thead{ height:26px; flex:none; display:grid; align-items:center; padding:0 8px 0 12px; gap:8px;
+          background:var(--sunken); border-bottom:1px solid var(--border);
+          grid-template-columns:28px minmax(0,1fr) 100px 104px 108px 116px 132px;
+          font-size:11px; font-weight:500; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+  .rows{ flex:1; min-height:0; overflow:hidden; position:relative; }
+  .row{ height:48px; display:grid; align-items:center; padding:0 8px 0 12px; gap:8px;
+        grid-template-columns:28px minmax(0,1fr) 100px 104px 108px 116px 132px;
+        border-bottom:1px solid var(--border); }
+  .row:hover{ background:var(--sunken); }
+  .tile{ width:28px; height:28px; border-radius:6px; background:var(--sunken); color:var(--muted);
+         display:flex; align-items:center; justify-content:center; font-size:12px; }
+  .name{ min-width:0; display:flex; flex-direction:column; gap:2px; }
+  .name .f{ font-size:13px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .name .m{ font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pill{ height:18px; max-width:100%; padding:0 5px; border-radius:6px; background:var(--surface);
+         display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--on);
+         width:max-content; overflow:hidden; }
+  .pill i{ width:5px; height:5px; border-radius:50%; flex:none; }
+  .stat{ min-width:0; display:flex; flex-direction:column; gap:2px; font-variant-numeric:tabular-nums; }
+  .stat .v{ font-size:13px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .stat .s{ font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .prog{ display:flex; flex-direction:column; gap:2px; }
+  .prog .pr{ display:flex; align-items:center; gap:8px; }
+  .track{ flex:1; height:4px; border-radius:999px; background:var(--sunken); overflow:hidden; }
+  .track i{ display:block; height:100%; border-radius:999px; background:var(--primary); }
+  .pct{ width:30px; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .segs{ height:4px; display:flex; gap:2px; }
+  .segs i{ flex:1; height:100%; border-radius:999px; background:var(--sunken); }
+  .acts{ display:flex; align-items:center; justify-content:flex-end; gap:2px; }
+  .acts .ibtn{ width:24px; height:24px; }
+  .foot{ height:32px; flex:none; display:flex; align-items:center; gap:8px; padding:0 8px 0 12px;
+         background:var(--raised); border-top:1px solid var(--border); font-size:12px; color:var(--muted); }
+  .foot .btn{ margin-left:auto; }
+
+  /* status bar: 24px */
+  .status{ height:24px; flex:none; border-top:1px solid var(--border); background:var(--raised);
+           display:flex; align-items:center; gap:8px; padding:0 8px 0 12px; font-size:12px; color:var(--muted); }
+  .dot{ width:6px; height:6px; border-radius:50%; background:var(--border-strong); }
+  .sep{ width:1px; height:12px; background:var(--border); }
+  .status .danger{ color:var(--danger); }
+  .status .strong{ color:var(--on); margin-left:auto; }
+
+  /* compact overrides: 734 px */
+  .compact .hdr{ padding:0 10px 0 12px; gap:6px; }
+  .compact .head{ padding:0 12px; gap:6px; }
+  .compact .card{ margin:0 12px 8px; }
+  .compact .thead, .compact .row{ grid-template-columns:28px minmax(0,1fr) 64px 72px 72px 68px 56px; gap:4px; padding-right:6px; }
+  .compact .row{ height:48px; }
+  .compact .seg b{ padding:0 6px; font-size:11px; }
+  .compact .seg.plain{ display:none; }
+  .compact .name .f{ font-size:13px; }
+  .compact .acts .ibtn{ display:none; }
+  .compact .acts .ibtn.keep{ display:inline-flex; }
+  .compact .side{ padding:8px 6px; }
+  .compact .side-h{ padding-left:6px; }
+  .compact .nav{ padding:0 6px; gap:6px; }
+  .compact .side-foot{ display:none; }
+  .compact .status{ padding:0 8px 0 12px; gap:6px; }
+  .compact .sort{ display:none; }
+
+  /* theme switch for the renderer: #light / #dark hide the other group */
+  body:has(#light:target) .only-dark{ display:none; }
+  body:has(#dark:target) .only-light{ display:none; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- ============================ LIGHT ============================ -->
+  <section class="group only-light" id="light">
+    <h2>ChemicalDM · main window · light</h2>
+    <div class="app" id="light-1280">
+      <header class="hdr">
+        <div class="brand"><span class="mark">↓</span><span class="wordmark">ChemicalDM</span></div>
+        <div class="search">⌕&nbsp; Search downloads</div>
+        <div class="hdr-actions">
+          <button class="btn primary">Add download</button>
+          <span class="vdiv"></span>
+          <button class="ibtn">▶</button><button class="ibtn">↓</button>
+          <span class="theme">Dark</span>
+          <button class="ibtn">⚙</button>
+        </div>
+      </header>
+      <div class="body">
+        <aside class="side">
+          <div class="side-h">DOWNLOADS</div>
+          <div class="nav active"><span class="ic">↓</span><span class="lbl">All downloads</span><span class="cnt">4</span></div>
+          <div class="nav"><span class="ic">▶</span><span class="lbl">Active</span><span class="cnt">0</span></div>
+          <div class="nav"><span class="ic">✓</span><span class="lbl">Completed</span><span class="cnt">1</span></div>
+          <div class="nav"><span class="ic">✕</span><span class="lbl">Failed</span><span class="cnt">2</span></div>
+          <div class="nav"><span class="ic">❚❚</span><span class="lbl">Paused</span><span class="cnt">1</span></div>
+          <div class="side-h">CATEGORIES</div>
+          <div class="nav"><span class="ic">▤</span><span class="lbl">All files</span><span class="cnt">4</span></div>
+          <div class="nav"><span class="ic">▤</span><span class="lbl">Other</span><span class="cnt">4</span></div>
+          <div class="nav"><span class="ic">▤</span><span class="lbl">Documents</span><span class="cnt">0</span></div>
+          <div class="nav"><span class="ic">↓</span><span class="lbl">Programs</span><span class="cnt">0</span></div>
+          <div class="nav"><span class="ic">▶</span><span class="lbl">Video</span><span class="cnt">0</span></div>
+          <div class="nav"><span class="ic">♪</span><span class="lbl">Music</span><span class="cnt">0</span></div>
+          <div class="nav"><span class="ic">▣</span><span class="lbl">Compressed</span><span class="cnt">0</span></div>
+          <div class="side-foot">
+            <div class="switch-row"><span class="lbl">Scheduler</span><span class="sw"><i></i></span></div>
+            <div class="switch-row"><span class="lbl">Downloads folder</span><span>4.0 GB free</span></div>
+            <div class="meter"><i></i></div>
+            <div class="path"><span>▤</span><span>/home/waqas/Downloads/cdm</span></div>
+            <div>ChemicalDM v0.1.0</div>
+          </div>
+        </aside>
+        <div class="main">
+          <div class="head">
+            <div class="title">All downloads</div><span class="count">4</span>
+            <span class="spacer"></span>
+            <div class="seg"><b class="on">All</b><b>Active</b><b>Completed</b><b>Failed</b><b>Paused</b></div>
+            <div class="seg plain"><b class="on">Newest</b><b>State</b><b>Progress</b></div>
+            <button class="ibtn">🗑</button>
+          </div>
+          <div class="card">
+            <div class="thead"><span></span><span>Name</span><span>Status</span><span>Size</span><span>Speed</span><span>Progress</span><span></span></div>
+            <div class="rows">
+              <div class="row">
+                <span class="tile">▤</span>
+                <span class="name"><span class="f">ubuntu-24.04-desktop-amd64.iso</span><span class="m">example.com · Programs · 4 connections</span></span>
+                <span class="pill"><i style="background:var(--warning)"></i>Paused</span>
+                <span class="stat"><span class="v">1.2 GB</span><span class="s">of 2.8 GB</span></span>
+                <span class="stat"><span class="v">0 B/s</span><span class="s">paused</span></span>
+                <span class="prog"><span class="pr"><span class="track"><i style="width:43%"></i></span><span class="pct">43%</span></span><span class="segs"><i><b style="display:block;height:100%;width:60%;background:var(--muted);border-radius:999px"></b></i><i></i><i></i><i></i></span></span>
+                <span class="acts"><button class="ibtn">▶</button><button class="ibtn">✕</button><button class="ibtn">⋯</button></span>
+              </div>
+              <div class="row">
+                <span class="tile">♪</span>
+                <span class="name"><span class="f">album-track-01.flac</span><span class="m">cdn.example.org · Music</span></span>
+                <span class="pill"><i style="background:var(--success)"></i>Done</span>
+                <span class="stat"><span class="v">38 MB</span><span class="s">of 38 MB</span></span>
+                <span class="stat"><span class="v">—</span><span class="s">complete</span></span>
+                <span class="prog"><span class="pr"><span class="track"><i style="width:100%;background:var(--success)"></i></span><span class="pct">100%</span></span><span class="segs"></span></span>
+                <span class="acts"><button class="ibtn">▤</button><button class="ibtn">▣</button><button class="ibtn">⋯</button></span>
+              </div>
+              <div class="row">
+                <span class="tile">▤</span>
+                <span class="name"><span class="f">annual-report-2026.pdf</span><span class="m">example.com · Documents</span></span>
+                <span class="pill"><i style="background:var(--danger)"></i>Failed</span>
+                <span class="stat"><span class="v">0 B</span><span class="s">unknown size</span></span>
+                <span class="stat"><span class="v">0 B/s</span><span class="s">2 attempts</span></span>
+                <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span><span class="segs"></span></span>
+                <span class="acts"><button class="ibtn">↓</button><button class="ibtn">↑</button><button class="ibtn">⋯</button></span>
+              </div>
+              <div class="row">
+                <span class="tile">▶</span>
+                <span class="name"><span class="f">tutorial.mp4</span><span class="m">example.com · Video</span></span>
+                <span class="pill"><i style="background:var(--danger)"></i>Cancel</span>
+                <span class="stat"><span class="v">0 B</span><span class="s">unknown size</span></span>
+                <span class="stat"><span class="v">0 B/s</span><span class="s">0 attempts</span></span>
+                <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span><span class="segs"></span></span>
+                <span class="acts"><button class="ibtn">▤</button><button class="ibtn">▣</button><button class="ibtn">⋯</button></span>
+              </div>
+            </div>
+            <div class="foot"><span>4 downloads · 0 queued · 1 completed</span><button class="btn ghost">Show all</button></div>
+          </div>
+        </div>
+      </div>
+      <footer class="status"><span class="dot"></span><span>0 active</span><span class="sep"></span><span>4 downloads</span><span class="sep"></span><span class="danger">2 failed</span><span class="sep"></span><span>4.0 GB free</span><span class="strong">Idle</span><span class="sep"></span><span>Scheduler off</span></footer>
+    </div>
+
+    <div class="app compact" id="light-734">
+      <header class="hdr">
+        <div class="brand"><span class="mark">↓</span></div>
+        <div class="search">⌕&nbsp; Search downloads</div>
+        <div class="hdr-actions">
+          <button class="btn primary">Add download</button>
+          <span class="vdiv"></span>
+          <button class="ibtn">▶</button><button class="ibtn">↓</button>
+          <span class="theme">Dark</span><button class="ibtn">⚙</button>
+        </div>
+      </header>
+      <div class="body">
+        <aside class="side">
+          <div class="side-h">DOWNLOADS</div>
+          <div class="nav active"><span class="ic">↓</span><span class="lbl">All</span><span class="cnt">4</span></div>
+          <div class="nav"><span class="ic">▶</span><span class="lbl">Active</span><span class="cnt">0</span></div>
+          <div class="nav"><span class="ic">✓</span><span class="lbl">Completed</span><span class="cnt">1</span></div>
+          <div class="nav"><span class="ic">✕</span><span class="lbl">Failed</span><span class="cnt">2</span></div>
+          <div class="nav"><span class="ic">❚❚</span><span class="lbl">Paused</span><span class="cnt">1</span></div>
+          <div class="side-h">CATEGORIES</div>
+          <div class="nav"><span class="ic">▤</span><span class="lbl">All files</span><span class="cnt">4</span></div>
+          <div class="nav"><span class="ic">▤</span><span class="lbl">Other</span><span class="cnt">4</span></div>
+          <div class="nav"><span class="ic">▤</span><span class="lbl">Documents</span><span class="cnt">0</span></div>
+          <div class="nav"><span class="ic">↓</span><span class="lbl">Programs</span><span class="cnt">0</span></div>
+          <div class="nav"><span class="ic">▶</span><span class="lbl">Video</span><span class="cnt">0</span></div>
+        </aside>
+        <div class="main">
+          <div class="head">
+            <div class="title">All downloads</div><span class="count">4</span>
+            <span class="spacer"></span>
+            <div class="seg"><b class="on">All</b><b>Active</b><b>Completed</b><b>Failed</b><b>Paused</b></div>
+            <span class="sort">Newest</span>
+          </div>
+          <div class="card">
+            <div class="thead"><span></span><span>Name</span><span>Status</span><span>Size</span><span>Speed</span><span>Progress</span><span></span></div>
+            <div class="rows">
+              <div class="row">
+                <span class="tile">▶</span><span class="name"><span class="f">tutorial.mp4</span><span class="m">example.com · Other</span></span>
+                <span class="pill"><i style="background:var(--danger)"></i>Cancel</span>
+                <span class="stat"><span class="v">0 B</span><span class="s">unknown…</span></span>
+                <span class="stat"><span class="v">0 B/s</span><span class="s">0 attempts</span></span>
+                <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span></span>
+                <span class="acts"><button class="ibtn keep">⋯</button></span>
+              </div>
+              <div class="row">
+                <span class="tile">▤</span><span class="name"><span class="f">annual-report-2026.pdf</span><span class="m">example.com · Other</span></span>
+                <span class="pill"><i style="background:var(--danger)"></i>Failed</span>
+                <span class="stat"><span class="v">0 B</span><span class="s">unknown…</span></span>
+                <span class="stat"><span class="v">0 B/s</span><span class="s">0 attempts</span></span>
+                <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span></span>
+                <span class="acts"><button class="ibtn keep">↓</button><button class="ibtn keep">⋯</button></span>
+              </div>
+              <div class="row">
+                <span class="tile">♪</span><span class="name"><span class="f">album-track-01.flac</span><span class="m">cdn.example.org · Other</span></span>
+                <span class="pill"><i style="background:var(--success)"></i>Done</span>
+                <span class="stat"><span class="v">0 B</span><span class="s">unknown…</span></span>
+                <span class="stat"><span class="v">—</span><span class="s">complete</span></span>
+                <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span></span>
+                <span class="acts"><button class="ibtn keep">▤</button><button class="ibtn keep">⋯</button></span>
+              </div>
+              <div class="row">
+                <span class="tile">▤</span><span class="name"><span class="f">ubuntu-24.04-deskto…</span><span class="m">example.com · Other</span></span>
+                <span class="pill"><i style="background:var(--warning)"></i>Paused</span>
+                <span class="stat"><span class="v">0 B</span><span class="s">unknown…</span></span>
+                <span class="stat"><span class="v">0 B/s</span><span class="s">paused</span></span>
+                <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span></span>
+                <span class="acts"><button class="ibtn keep">▶</button><button class="ibtn keep">⋯</button></span>
+              </div>
+            </div>
+            <div class="foot"><span>4 downloads · 0 queued · 1 completed</span><button class="btn ghost">Show all</button><button class="ibtn">🗑</button></div>
+          </div>
+        </div>
+      </div>
+      <footer class="status"><span class="dot"></span><span>0 active</span><span class="sep"></span><span>4 downloads</span><span class="sep"></span><span class="danger">2 failed</span><span class="sep"></span><span>4.0 GB free</span><span class="strong">Idle</span><span class="sep"></span><span>Scheduler off</span></footer>
+    </div>
+  </section>
+
+  <!-- ============================ DARK ============================ -->
+  <section class="group only-dark" id="dark">
+    <h2>ChemicalDM · main window · dark</h2>
+    <div class="dark">
+      <div class="app" id="dark-1280">
+        <header class="hdr">
+          <div class="brand"><span class="mark">↓</span><span class="wordmark">ChemicalDM</span></div>
+          <div class="search">⌕&nbsp; Search downloads</div>
+          <div class="hdr-actions">
+            <button class="btn primary">Add download</button>
+            <span class="vdiv"></span>
+            <button class="ibtn">▶</button><button class="ibtn">↓</button>
+            <span class="theme">Light</span>
+            <button class="ibtn">⚙</button>
+          </div>
+        </header>
+        <div class="body">
+          <aside class="side">
+            <div class="side-h">DOWNLOADS</div>
+            <div class="nav active"><span class="ic">↓</span><span class="lbl">All downloads</span><span class="cnt">4</span></div>
+            <div class="nav"><span class="ic">▶</span><span class="lbl">Active</span><span class="cnt">0</span></div>
+            <div class="nav"><span class="ic">✓</span><span class="lbl">Completed</span><span class="cnt">1</span></div>
+            <div class="nav"><span class="ic">✕</span><span class="lbl">Failed</span><span class="cnt">2</span></div>
+            <div class="nav"><span class="ic">❚❚</span><span class="lbl">Paused</span><span class="cnt">1</span></div>
+            <div class="side-h">CATEGORIES</div>
+            <div class="nav"><span class="ic">▤</span><span class="lbl">All files</span><span class="cnt">4</span></div>
+            <div class="nav"><span class="ic">▤</span><span class="lbl">Other</span><span class="cnt">4</span></div>
+            <div class="nav"><span class="ic">▤</span><span class="lbl">Documents</span><span class="cnt">0</span></div>
+            <div class="nav"><span class="ic">↓</span><span class="lbl">Programs</span><span class="cnt">0</span></div>
+            <div class="nav"><span class="ic">▶</span><span class="lbl">Video</span><span class="cnt">0</span></div>
+            <div class="nav"><span class="ic">♪</span><span class="lbl">Music</span><span class="cnt">0</span></div>
+            <div class="nav"><span class="ic">▣</span><span class="lbl">Compressed</span><span class="cnt">0</span></div>
+            <div class="side-foot">
+              <div class="switch-row"><span class="lbl">Scheduler</span><span class="sw"><i></i></span></div>
+              <div class="switch-row"><span class="lbl">Downloads folder</span><span>4.0 GB free</span></div>
+              <div class="meter"><i></i></div>
+              <div class="path"><span>▤</span><span>/home/waqas/Downloads/cdm</span></div>
+              <div>ChemicalDM v0.1.0</div>
+            </div>
+          </aside>
+          <div class="main">
+            <div class="head">
+              <div class="title">All downloads</div><span class="count">4</span>
+              <span class="spacer"></span>
+              <div class="seg"><b class="on">All</b><b>Active</b><b>Completed</b><b>Failed</b><b>Paused</b></div>
+              <div class="seg plain"><b class="on">Newest</b><b>State</b><b>Progress</b></div>
+              <button class="ibtn">🗑</button>
+            </div>
+            <div class="card">
+              <div class="thead"><span></span><span>Name</span><span>Status</span><span>Size</span><span>Speed</span><span>Progress</span><span></span></div>
+              <div class="rows">
+                <div class="row">
+                  <span class="tile">▤</span><span class="name"><span class="f">ubuntu-24.04-desktop-amd64.iso</span><span class="m">example.com · Programs · 4 connections</span></span>
+                  <span class="pill"><i style="background:var(--warning)"></i>Paused</span>
+                  <span class="stat"><span class="v">1.2 GB</span><span class="s">of 2.8 GB</span></span>
+                  <span class="stat"><span class="v">0 B/s</span><span class="s">paused</span></span>
+                  <span class="prog"><span class="pr"><span class="track"><i style="width:43%"></i></span><span class="pct">43%</span></span><span class="segs"><i></i><i></i><i></i><i></i></span></span>
+                  <span class="acts"><button class="ibtn">▶</button><button class="ibtn">✕</button><button class="ibtn">⋯</button></span>
+                </div>
+                <div class="row">
+                  <span class="tile">♪</span><span class="name"><span class="f">album-track-01.flac</span><span class="m">cdn.example.org · Music</span></span>
+                  <span class="pill"><i style="background:var(--success)"></i>Done</span>
+                  <span class="stat"><span class="v">38 MB</span><span class="s">of 38 MB</span></span>
+                  <span class="stat"><span class="v">—</span><span class="s">complete</span></span>
+                  <span class="prog"><span class="pr"><span class="track"><i style="width:100%;background:var(--success)"></i></span><span class="pct">100%</span></span></span>
+                  <span class="acts"><button class="ibtn">▤</button><button class="ibtn">▣</button><button class="ibtn">⋯</button></span>
+                </div>
+                <div class="row">
+                  <span class="tile">▤</span><span class="name"><span class="f">annual-report-2026.pdf</span><span class="m">example.com · Documents</span></span>
+                  <span class="pill"><i style="background:var(--danger)"></i>Failed</span>
+                  <span class="stat"><span class="v">0 B</span><span class="s">unknown size</span></span>
+                  <span class="stat"><span class="v">0 B/s</span><span class="s">2 attempts</span></span>
+                  <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span></span>
+                  <span class="acts"><button class="ibtn">↓</button><button class="ibtn">↑</button><button class="ibtn">⋯</button></span>
+                </div>
+                <div class="row">
+                  <span class="tile">▶</span><span class="name"><span class="f">tutorial.mp4</span><span class="m">example.com · Video</span></span>
+                  <span class="pill"><i style="background:var(--danger)"></i>Cancel</span>
+                  <span class="stat"><span class="v">0 B</span><span class="s">unknown size</span></span>
+                  <span class="stat"><span class="v">0 B/s</span><span class="s">0 attempts</span></span>
+                  <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span></span>
+                  <span class="acts"><button class="ibtn">▤</button><button class="ibtn">▣</button><button class="ibtn">⋯</button></span>
+                </div>
+              </div>
+              <div class="foot"><span>4 downloads · 0 queued · 1 completed</span><button class="btn ghost">Show all</button></div>
+            </div>
+          </div>
+        </div>
+        <footer class="status"><span class="dot"></span><span>0 active</span><span class="sep"></span><span>4 downloads</span><span class="sep"></span><span class="danger">2 failed</span><span class="sep"></span><span>4.0 GB free</span><span class="strong">Idle</span><span class="sep"></span><span>Scheduler off</span></footer>
+      </div>
+
+      <div class="app compact" id="dark-734" style="margin-top:24px">
+        <header class="hdr">
+          <div class="brand"><span class="mark">↓</span></div>
+          <div class="search">⌕&nbsp; Search downloads</div>
+          <div class="hdr-actions">
+            <button class="btn primary">Add download</button>
+            <span class="vdiv"></span>
+            <button class="ibtn">▶</button><button class="ibtn">↓</button>
+            <span class="theme">Light</span><button class="ibtn">⚙</button>
+          </div>
+        </header>
+        <div class="body">
+          <aside class="side">
+            <div class="side-h">DOWNLOADS</div>
+            <div class="nav active"><span class="ic">↓</span><span class="lbl">All</span><span class="cnt">4</span></div>
+            <div class="nav"><span class="ic">▶</span><span class="lbl">Active</span><span class="cnt">0</span></div>
+            <div class="nav"><span class="ic">✓</span><span class="lbl">Completed</span><span class="cnt">1</span></div>
+            <div class="nav"><span class="ic">✕</span><span class="lbl">Failed</span><span class="cnt">2</span></div>
+            <div class="nav"><span class="ic">❚❚</span><span class="lbl">Paused</span><span class="cnt">1</span></div>
+            <div class="side-h">CATEGORIES</div>
+            <div class="nav"><span class="ic">▤</span><span class="lbl">All files</span><span class="cnt">4</span></div>
+            <div class="nav"><span class="ic">▤</span><span class="lbl">Other</span><span class="cnt">4</span></div>
+            <div class="nav"><span class="ic">▤</span><span class="lbl">Documents</span><span class="cnt">0</span></div>
+            <div class="nav"><span class="ic">↓</span><span class="lbl">Programs</span><span class="cnt">0</span></div>
+            <div class="nav"><span class="ic">▶</span><span class="lbl">Video</span><span class="cnt">0</span></div>
+          </aside>
+          <div class="main">
+            <div class="head">
+              <div class="title">All downloads</div><span class="count">4</span>
+              <span class="spacer"></span>
+              <div class="seg"><b class="on">All</b><b>Active</b><b>Completed</b><b>Failed</b><b>Paused</b></div>
+              <span class="sort">Newest</span>
+            </div>
+            <div class="card">
+              <div class="thead"><span></span><span>Name</span><span>Status</span><span>Size</span><span>Speed</span><span>Progress</span><span></span></div>
+              <div class="rows">
+                <div class="row">
+                  <span class="tile">▶</span><span class="name"><span class="f">tutorial.mp4</span><span class="m">example.com · Other</span></span>
+                  <span class="pill"><i style="background:var(--danger)"></i>Cancel</span>
+                  <span class="stat"><span class="v">0 B</span><span class="s">unknown…</span></span>
+                  <span class="stat"><span class="v">0 B/s</span><span class="s">0 attempts</span></span>
+                  <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span></span>
+                  <span class="acts"><button class="ibtn keep">⋯</button></span>
+                </div>
+                <div class="row">
+                  <span class="tile">▤</span><span class="name"><span class="f">annual-report-2026.pdf</span><span class="m">example.com · Other</span></span>
+                  <span class="pill"><i style="background:var(--danger)"></i>Failed</span>
+                  <span class="stat"><span class="v">0 B</span><span class="s">unknown…</span></span>
+                  <span class="stat"><span class="v">0 B/s</span><span class="s">0 attempts</span></span>
+                  <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span></span>
+                  <span class="acts"><button class="ibtn keep">↓</button><button class="ibtn keep">⋯</button></span>
+                </div>
+                <div class="row">
+                  <span class="tile">♪</span><span class="name"><span class="f">album-track-01.flac</span><span class="m">cdn.example.org · Other</span></span>
+                  <span class="pill"><i style="background:var(--success)"></i>Done</span>
+                  <span class="stat"><span class="v">0 B</span><span class="s">unknown…</span></span>
+                  <span class="stat"><span class="v">—</span><span class="s">complete</span></span>
+                  <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span></span>
+                  <span class="acts"><button class="ibtn keep">▤</button><button class="ibtn keep">⋯</button></span>
+                </div>
+                <div class="row">
+                  <span class="tile">▤</span><span class="name"><span class="f">ubuntu-24.04-deskto…</span><span class="m">example.com · Other</span></span>
+                  <span class="pill"><i style="background:var(--warning)"></i>Paused</span>
+                  <span class="stat"><span class="v">0 B</span><span class="s">unknown…</span></span>
+                  <span class="stat"><span class="v">0 B/s</span><span class="s">paused</span></span>
+                  <span class="prog"><span class="pr"><span class="track"><i style="width:0%"></i></span><span class="pct">0%</span></span></span>
+                  <span class="acts"><button class="ibtn keep">▶</button><button class="ibtn keep">⋯</button></span>
+                </div>
+              </div>
+              <div class="foot"><span>4 downloads · 0 queued · 1 completed</span><button class="btn ghost">Show all</button><button class="ibtn">🗑</button></div>
+            </div>
+          </div>
+        </div>
+        <footer class="status"><span class="dot"></span><span>0 active</span><span class="sep"></span><span>4 downloads</span><span class="sep"></span><span class="danger">2 failed</span><span class="sep"></span><span>4.0 GB free</span><span class="strong">Idle</span><span class="sep"></span><span>Scheduler off</span></footer>
+      </div>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>

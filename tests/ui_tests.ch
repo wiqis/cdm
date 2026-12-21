@@ -1958,7 +1958,15 @@ public func CDM_UI_dialogs_scroll_at_800x600(env : &mut TestEnv) {
     if(!ui_click(&mut h, string_view::make("cdm_header_add"))) { env.error("add button missing at 800") }
     if(!ui_has(&h, string_view::make("cdm_add_dialog"))) { env.error("add dialog missing") }
     if(!ui_has(&h, string_view::make("cdm_add_url"))) { env.error("add URL field missing") }
-    if(!ui_has(&h, string_view::make("cdm_dlg_scroll_hint"))) { env.error("add dialog has no scroll affordance") }
+    // The body scrolls; the ui library paints the overlay scrollbar itself, so
+    // the old chevron affordance is gone. Prove the body really scrolls.
+    var add_body = h.by_key(key_of(string_view::make("cdm_dlg_body"), 111u64))
+    if(add_body is Option.None) { env.error("add dialog body missing") }
+    else {
+        var Some(ab) = add_body else unsafe { unreachable }
+        if(h.scroll(ab, 0.0f, 40.0f) is Result.Err) { env.error("add dialog body does not scroll") }
+        ui_step(&mut h, 1u32)
+    }
     var add_rep = h.audit()
     if(add_rep.errors > 0u) { ui_report_audit(env, &add_rep) }
     var add_shot = h.screenshot(string_view::make("/tmp/cdm_dialog_add_800.png"))
@@ -1967,7 +1975,13 @@ public func CDM_UI_dialogs_scroll_at_800x600(env : &mut TestEnv) {
 
     if(!ui_click(&mut h, string_view::make("cdm_header_settings"))) { env.error("settings button missing at 800") }
     if(!ui_has(&h, string_view::make("cdm_settings_body"))) { env.error("settings body missing") }
-    if(!ui_has(&h, string_view::make("cdm_dlg_scroll_hint"))) { env.error("settings dialog has no scroll affordance") }
+    var set_body = h.by_key(key_of(string_view::make("cdm_dlg_body"), 117u64))
+    if(set_body is Option.None) { env.error("settings dialog body missing") }
+    else {
+        var Some(sb) = set_body else unsafe { unreachable }
+        if(h.scroll(sb, 0.0f, 60.0f) is Result.Err) { env.error("settings dialog body does not scroll") }
+        ui_step(&mut h, 1u32)
+    }
     var set_rep = h.audit()
     if(set_rep.errors > 0u) { ui_report_audit(env, &set_rep) }
     var set_shot = h.screenshot(string_view::make("/tmp/cdm_dialog_settings_800.png"))
@@ -2039,6 +2053,136 @@ public func CDM_UI_empty_state_body_has_slack_and_no_overlap(env : &mut TestEnv)
             if(car.y < cbr.y + cbr.h) { env.error("Add download overlaps the wrapped body") }
         }
     }
+    h.close()
+    ui_rm(dir.to_view())
+}
+
+// ---- design tour ---------------------------------------------------------
+// Renders every surface at the 734x397 review size in both themes and saves
+// the PNGs under design/screenshots/ so the founder can compare the native UI
+// with design/cdm-main.html. Not a golden test: it asserts the render and the
+// audit stay clean, and writes the artifacts.
+func <A> ui_tour_shot(env : &mut TestEnv, h : &mut UiHarness<A>, name : string_view) where A : Application {
+    var p = string::make("design/screenshots/")
+    p.append_view(&name)
+    p.append_view(".png")
+    var shot = h.screenshot(p.to_view())
+    if(shot is Result.Err) { env.error("design tour screenshot failed") }
+    var rep = h.audit()
+    if(rep.errors > 0u) { ui_report_audit(env, &rep) }
+}
+
+func ui_tour_name(base : string_view, theme : string_view) : string {
+    var s = string()
+    s.append_view(&base)
+    s.append('_')
+    s.append_view(&theme)
+    return s
+}
+
+func <A> ui_tour_dialogs(env : &mut TestEnv, h : &mut UiHarness<A>, theme : string_view) where A : Application {
+    var n = ui_tour_name(string_view::make("add"), theme)
+    if(!ui_click(h, string_view::make("cdm_header_add"))) { env.error("tour: add button missing") }
+    ui_tour_shot(env, h, n.to_view())
+    if(!ui_click(h, string_view::make("cdm_add_cancel"))) { env.error("tour: add cancel missing") }
+
+    n = ui_tour_name(string_view::make("settings"), theme)
+    if(!ui_click(h, string_view::make("cdm_header_settings"))) { env.error("tour: settings button missing") }
+    ui_tour_shot(env, h, n.to_view())
+    if(!ui_click(h, string_view::make("cdm_settings_cancel"))) { env.error("tour: settings cancel missing") }
+
+    n = ui_tour_name(string_view::make("youtube"), theme)
+    if(!ui_click(h, string_view::make("cdm_header_youtube"))) { env.error("tour: youtube button missing") }
+    ui_tour_shot(env, h, n.to_view())
+    if(!ui_click(h, string_view::make("cdm_yt_close"))) { env.error("tour: yt close missing") }
+
+    n = ui_tour_name(string_view::make("tools"), theme)
+    if(!ui_click(h, string_view::make("cdm_header_tools"))) { env.error("tour: tools button missing") }
+    ui_tour_shot(env, h, n.to_view())
+    if(!ui_click(h, string_view::make("cdm_tools_close"))) { env.error("tour: tools close missing") }
+}
+
+@test
+public func CDM_UI_design_tour_734x397(env : &mut TestEnv) {
+    var dir = ui_begin(string_view::make("design_tour"))
+    ui_mkdir(string_view::make("design/screenshots"))
+    var dm = cdm::DownloadManager()
+    dm.max_concurrent = 0
+    dm.download_dir = dir.copy()
+    var settings = cdm::CdmSettings()
+    settings.download_dir = dir.copy()
+    var app = UiTestApp { inner : cdm::CdmUi.make(&raw mut dm, settings) }
+    var h_r = make_harness(&mut app, ui_options())
+    if(h_r is Result.Err) { env.error("harness could not start"); ui_rm(dir.to_view()); return }
+    var Ok(h) = h_r else unsafe { unreachable }
+    h.set_size(734.0f, 397.0f)
+    ui_step(&mut h, 2u32)
+
+    // Empty state first: nothing queued yet.
+    ui_tour_shot(env, &mut h, string_view::make("empty_light"))
+
+    var ids = vector<string>()
+    var urls = vector<string>()
+    ids.push(string("d-0")); urls.push(string("https://example.com/ubuntu-24.04-desktop-amd64.iso"))
+    ids.push(string("d-1")); urls.push(string("https://cdn.example.org/album-track-01.flac"))
+    ids.push(string("d-2")); urls.push(string("https://example.com/annual-report-2026.pdf"))
+    ids.push(string("d-3")); urls.push(string("https://example.com/tutorial.mp4"))
+    var ai : size_t = 0u
+    while(ai < ids.size()) {
+        var idv = ids.at_ref(ai)
+        var uv = urls.at_ref(ai)
+        var _a = cdm::add_task_ex_id(&mut dm, idv.to_view(), uv.to_view(), string_view::make_view(&dir), string_view(), 0, 0)
+        ai = ai + 1u
+    }
+    ui_set_item_state(&mut dm, ids.at_ref(0u), cdm::STATE_PAUSED)
+    ui_set_item_state(&mut dm, ids.at_ref(1u), cdm::STATE_DONE)
+    ui_set_item_state(&mut dm, ids.at_ref(2u), cdm::STATE_FAILED)
+    ui_set_item_state(&mut dm, ids.at_ref(3u), cdm::STATE_CANCELLED)
+    h.app_mut().inner.poll()
+    ui_step(&mut h, 2u32)
+
+    ui_tour_shot(env, &mut h, string_view::make("main_light"))
+    ui_tour_dialogs(env, &mut h, string_view::make("light"))
+
+    // Dark theme: the app's own toggle drives both its flag and the host theme.
+    if(!ui_click(&mut h, string_view::make("cdm_header_theme"))) { env.error("tour: theme toggle missing") }
+    ui_step(&mut h, 2u32)
+    ui_tour_shot(env, &mut h, string_view::make("main_dark"))
+    ui_tour_dialogs(env, &mut h, string_view::make("dark"))
+
+    // Empty state in dark: drop the queued items and repoll.
+    var ri : size_t = 0u
+    while(ri < ids.size()) {
+        cdm::remove_task(&mut dm, ids.at_ref(ri))
+        ri = ri + 1u
+    }
+    h.app_mut().inner.poll()
+    ui_step(&mut h, 2u32)
+    ui_tour_shot(env, &mut h, string_view::make("empty_dark"))
+
+    // Overflow proof: enough rows to exceed the queue viewport, in both
+    // themes, so the library's overlay scrollbar is visible in the screenshots.
+    if(!ui_click(&mut h, string_view::make("cdm_header_theme"))) { env.error("tour: theme toggle missing (2)") }
+    ui_step(&mut h, 2u32)
+    var oids = vector<string>()
+    var oi : size_t = 0u
+    while(oi < 12u) {
+        var oid = string::make("o-")
+        oid.append_uinteger(oi as ubigint)
+        var ourl = string::make("https://example.com/archive-file-")
+        ourl.append_uinteger(oi as ubigint)
+        ourl.append_view(".zip")
+        var _o = cdm::add_task_ex_id(&mut dm, oid.to_view(), ourl.to_view(), string_view::make_view(&dir), string_view(), 0, 0)
+        oids.push(oid)
+        oi = oi + 1u
+    }
+    h.app_mut().inner.poll()
+    ui_step(&mut h, 2u32)
+    ui_tour_shot(env, &mut h, string_view::make("queue_overflow_light"))
+    if(!ui_click(&mut h, string_view::make("cdm_header_theme"))) { env.error("tour: theme toggle missing (3)") }
+    ui_step(&mut h, 2u32)
+    ui_tour_shot(env, &mut h, string_view::make("queue_overflow_dark"))
+
     h.close()
     ui_rm(dir.to_view())
 }
