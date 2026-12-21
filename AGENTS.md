@@ -105,20 +105,27 @@ Build outputs land in `build/` and `bin/` (gitignored).
 ## Build, run, test
 
 ```bash
-./run.sh                # build (TCC backend, debug_quick) then launch GUI
+./run.sh                # fast build (LLVM, release_fast) then launch GUI → bin/cdm
 ./run.sh --build        # build only → bin/cdm
-./run.sh --test         # build with tests enabled and run the @test suite
-./run.sh --llvm         # use LLVM backend (Compiler binary) instead of TCCCompiler
-./run.sh --debug        # debug_complete mode
+./run.sh --test         # test build (TCC, debug_quick) and run the @test suite → bin/cdm-test
+./run.sh --debug        # quick development build (TCC, debug_quick) → bin/cdm-debug
+./run.sh --tcc          # TCC backend instead of LLVM
+./run.sh --release      # force release_fast (the app default)
+./run.sh --debug_quick | --debug_complete
 ./run.sh --clean
 ```
+
+The app is built for speed by default (LLVM `release_fast`): measured frame time
+is ~14 ms versus ~86 ms for the TCC debug build, which is what makes typing and
+scrolling feel immediate. The first LLVM build is slow; run.sh reuses the binary
+until a source file changes (a `bin/.build-*` stamp records backend + mode).
 
 Direct compile (what run.sh does):
 
 ```bash
-../../../cmake-build-debug/TCCCompiler chemical.mod -o bin/cdm --mode debug_quick --no-cache
+<chemical>/cmake-build-debug/Compiler chemical.mod -o bin/cdm --mode release_fast --no-cache
 # add --test to enable the test build (defines `test`, pulls tests/ into both modules)
-./bin/cdm --test        # run the suite as the runner's child processes expect
+./bin/cdm-test --test   # run the suite as the runner's child processes expect
 ```
 
 Compiler discovery (run.sh): `$CHEMICAL_ROOT` when set, else the historical
