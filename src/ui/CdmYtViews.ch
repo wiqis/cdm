@@ -97,10 +97,10 @@ func (app : &CdmUi) yt_dialog_view(b : &mut ViewBuilder, root : NodeId) {
         b.child(url_actions, spin)
         var lt = b.text(key_of("cdm_yt_loading_text", KEY_NS_YT + 5u64), "Fetching video info…", Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted))
         b.child(url_actions, lt)
-        var cb = button(b, key_of("cdm_yt_cancel_info", KEY_NS_YT + 6u64), ButtonProps.make("Cancel", CommandId.make(CMD_YT_CANCEL_INFO), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_yt_cancel_info"))
+        var cb = cdm_button(b, key_of("cdm_yt_cancel_info", KEY_NS_YT + 6u64), ButtonProps.make("Cancel", CommandId.make(CMD_YT_CANCEL_INFO), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_yt_cancel_info"))
         b.child(url_actions, cb)
     } else {
-        var fb = button(b, key_of("cdm_yt_fetch", KEY_NS_YT + 7u64), ButtonProps.make("Fetch info", CommandId.make(CMD_YT_FETCH), ButtonVariant.Secondary, ControlSize.Sm, 0u32, false, false, "cdm_yt_fetch"))
+        var fb = cdm_button(b, key_of("cdm_yt_fetch", KEY_NS_YT + 7u64), ButtonProps.make("Fetch info", CommandId.make(CMD_YT_FETCH), ButtonVariant.Secondary, ControlSize.Sm, 0u32, false, false, "cdm_yt_fetch"))
         b.child(url_actions, fb)
     }
     inline_error(b, src, key_of("cdm_yt_error_row", KEY_NS_YT + 8u64), app.yt_error.to_view(), "cdm_yt_error")
@@ -145,9 +145,9 @@ func (app : &CdmUi) yt_playlist_section(b : &mut ViewBuilder, parent : NodeId) {
     var sec = dlg_section(b, parent, key_of("cdm_yt_sec_pl", KEY_NS_YT + 604u64), "Playlist", "Choose the videos to download.", "")
     var bar = b.row(key_of("cdm_yt_pl_bar", KEY_NS_YT + 20u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
     b.child(sec, bar)
-    var sa = button(b, key_of("cdm_yt_sel_all", KEY_NS_YT + 21u64), ButtonProps.make("Select all", CommandId.make(CMD_YT_SELECT_ALL), ButtonVariant.Secondary, ControlSize.Sm, 0u32, false, false, "cdm_yt_sel_all"))
+    var sa = cdm_button(b, key_of("cdm_yt_sel_all", KEY_NS_YT + 21u64), ButtonProps.make("Select all", CommandId.make(CMD_YT_SELECT_ALL), ButtonVariant.Secondary, ControlSize.Sm, 0u32, false, false, "cdm_yt_sel_all"))
     b.child(bar, sa)
-    var da = button(b, key_of("cdm_yt_desel_all", KEY_NS_YT + 22u64), ButtonProps.make("Deselect all", CommandId.make(CMD_YT_DESELECT_ALL), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_yt_desel_all"))
+    var da = cdm_button(b, key_of("cdm_yt_desel_all", KEY_NS_YT + 22u64), ButtonProps.make("Deselect all", CommandId.make(CMD_YT_DESELECT_ALL), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_yt_desel_all"))
     b.child(bar, da)
     var cnt = string()
     var n = string(); n.append_integer(app.selected_yt_entry_count() as bigint)
@@ -185,6 +185,7 @@ func (app : &CdmUi) yt_formats_section(b : &mut ViewBuilder, parent : NodeId) {
     var mode_row = b.row(key_of("cdm_yt_mode_row", KEY_NS_YT + 30u64), Style.new().width(Dim.Fill()))
     b.child(sec, mode_row)
     var seg = segmented_control(b, key_of("cdm_yt_mode", KEY_NS_YT + 31u64), SegmentedControlProps.make(modes.as_span(), app.yt_format_mode as u32, CommandId.make(CMD_YT_MODE_BASE), false, "cdm_yt_mode"))
+    cdm_pad_segment(b, key_of("cdm_yt_mode", KEY_NS_YT + 31u64), modes.size(), ControlSize.Sm)
     b.child(mode_row, seg)
     app.toggle_row(b, sec, key_of("cdm_yt_auto_merge", KEY_NS_YT + 32u64), "Auto-merge video + audio", app.yt_auto_merge, CMD_YT_AUTO_MERGE, "cdm_yt_auto_merge")
     app.toggle_row(b, sec, key_of("cdm_yt_delete_sep", KEY_NS_YT + 33u64), "Delete separate files after merge", app.yt_delete_separate, CMD_YT_DELETE_SEPARATE, "cdm_yt_delete_sep")
@@ -266,7 +267,7 @@ func (app : &CdmUi) tool_block(b : &mut ViewBuilder, parent : NodeId, key_id : u
     b.child(top, dot)
     var btn_label : string_view = "Install"
     if(installed) { btn_label = "Update" }
-    var ib = button(b, key_of("cdm_tools_install", key_id), ButtonProps.make(btn_label, CommandId.make(install_cmd), ButtonVariant.Secondary, ControlSize.Sm, 0u32, downloading, downloading, install_tid))
+    var ib = cdm_button(b, key_of("cdm_tools_install", key_id), ButtonProps.make(btn_label, CommandId.make(install_cmd), ButtonVariant.Secondary, ControlSize.Sm, 0u32, downloading, downloading, install_tid))
     b.child(top, ib)
 
     var path_line = string()

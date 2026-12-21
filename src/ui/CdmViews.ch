@@ -313,6 +313,77 @@ func ellipsis(s : Style) : Style {
     return s.wrap(WrapMode.Wrap).max_lines(1u16).text_overflow(TextOverflow.Ellipsis)
 }
 
+// ---- compact control metrics ---------------------------------------------
+// ui_kit's controls are sized for touch-first forms: a 36 px small button with
+// 4 px horizontal padding, a 38 px input. On a desktop table that reads as a
+// tall, cramped control. These helpers keep the kit's structure (commands,
+// semantics, states) and only override the box: a shorter height with the
+// label vertically centered by the row, and real horizontal breathing room.
+func cdm_control_h(size : ControlSize) : float {
+    if(size == ControlSize.Sm) { return 28.0f }
+    if(size == ControlSize.Lg) { return 34.0f }
+    return 30.0f
+}
+
+func cdm_control_pad(size : ControlSize) : float {
+    if(size == ControlSize.Sm) { return 10.0f }
+    if(size == ControlSize.Lg) { return 14.0f }
+    return 12.0f
+}
+
+// The kit scales its control heights with the text scale (200% text must not
+// clip), so the compact override does the same instead of pinning a pixel box.
+func cdm_scale(b : &ViewBuilder) : float {
+    var ts = b.frame_data.text_scale
+    if(ts <= 0.0f) { ts = 1.0f }
+    return ts
+}
+
+func cdm_pad_button(b : &mut ViewBuilder, n : NodeId, size : ControlSize) {
+    var ts = cdm_scale(b)
+    var h = cdm_control_h(size) * ts
+    var px = cdm_control_pad(size) * ts
+    b.style(n, Style.new().height(Dim.Px(h)).padding(Insets{left:px,top:0.0f,right:px,bottom:0.0f}))
+}
+
+func cdm_button(b : &mut ViewBuilder, key : Key, props : ButtonProps) : NodeId {
+    var n = button(b, key, props)
+    cdm_pad_button(b, n, props.size)
+    return n
+}
+
+// The text input's focus row is keyed by the field key itself (ui_kit
+// text_field builds it with `key`), so a caller can find it after the field is
+// built and shrink its box without forking the component.
+func cdm_pad_field(b : &mut ViewBuilder, k : Key, size : ControlSize) {
+    var found = ui_internal::view_node_for_key(b, k)
+    if(found is Option.Some) {
+        var Some(n) = found else unsafe { unreachable }
+        var ts = cdm_scale(b)
+        var h = cdm_control_h(size) * ts
+        var px = cdm_control_pad(size) * ts
+        b.style(n, Style.new().height(Dim.Px(h)).padding(Insets{left:px,top:0.0f,right:px,bottom:0.0f}))
+    }
+}
+
+// Segmented cells are built with key_of("seg", (key.id() << 8) | index); pad
+// each one so the label is not glued to the cell edge.
+func cdm_pad_segment(b : &mut ViewBuilder, key : Key, n : size_t, size : ControlSize) {
+    var i : size_t = 0u
+    var ts = cdm_scale(b)
+    var h = cdm_control_h(size) * ts
+    var px = cdm_control_pad(size) * ts
+    while(i < n) {
+        var cell_key = key_of("seg", ((key.id() << 8u64) | (i as u64)))
+        var found = ui_internal::view_node_for_key(b, cell_key)
+        if(found is Option.Some) {
+            var Some(id) = found else unsafe { unreachable }
+            b.style(id, Style.new().height(Dim.Px(h)).padding(Insets{left:px,top:0.0f,right:px,bottom:0.0f}))
+        }
+        i = i + 1u
+    }
+}
+
 // Width left for the NAME column. Derived from the same metrics as the table
 // header and the rows so the labels line up exactly.
 func queue_name_width(vw : float) : float {
@@ -356,11 +427,12 @@ func (app : &CdmUi) header_view(b : &mut ViewBuilder, parent : NodeId) {
     // the accessible name (SearchBox) and the clear affordance stays.
     var sp = TextInputProps.make("", app.search.to_view(), CommandId.make(0u32), CommandId.make(0u32), CommandId.make(CMD_SEARCH_CLEAR), "Search downloads", "", "", "", "", 0u32, false, true, false, false, false, false, false, "cdm_search")
     var sf = search_field(b, k_search(), sp)
+    cdm_pad_field(b, k_search(), ControlSize.Sm)
     b.child(swrap, sf)
 
     var actions = b.row(key_of("cdm_header_actions", 103u64), Style.new().grow(1.0f).gap(Space.XXS).align_items(Align.Center).justify(Justify.End))
     b.child(head, actions)
-    var add_btn = button(b, key_of("cdm_header_add", KEY_NS_STATIC + 1u64), ButtonProps.make("Add download", CommandId.make(CMD_ADD_OPEN), ButtonVariant.Primary, ControlSize.Sm, 0u32, false, false, "cdm_header_add"))
+    var add_btn = cdm_button(b, key_of("cdm_header_add", KEY_NS_STATIC + 1u64), ButtonProps.make("Add download", CommandId.make(CMD_ADD_OPEN), ButtonVariant.Primary, ControlSize.Sm, 0u32, false, false, "cdm_header_add"))
     b.child(actions, add_btn)
     var vdiv = b.row(key_of("cdm_header_div", 156u64), Style.new().width(Dim.Px(1.0f)).height(Dim.Px(18.0f)).background(ColorToken.Border))
     b.child(actions, vdiv)
@@ -379,7 +451,7 @@ func (app : &CdmUi) header_view(b : &mut ViewBuilder, parent : NodeId) {
 func (app : &CdmUi) theme_action(b : &mut ViewBuilder, parent : NodeId) {
     var theme_label : string_view = "Dark"
     if(app.theme_dark) { theme_label = "Light" }
-    var n = b.row(key_of("cdm_header_theme", KEY_NS_STATIC + 5u64), Style.new().height(Dim.Px(28.0f)).padding(Insets{left:6.0f,top:0.0f,right:6.0f,bottom:0.0f}).align_items(Align.Center).justify(Justify.Center).radius(Radius.SM))
+    var n = b.row(key_of("cdm_header_theme", KEY_NS_STATIC + 5u64), Style.new().height(Dim.Px(28.0f)).padding(Insets{left:10.0f,top:0.0f,right:10.0f,bottom:0.0f}).align_items(Align.Center).justify(Justify.Center).radius(Radius.SM))
     b.child(parent, n)
     var t = b.text(key_of("cdm_header_theme_text", KEY_NS_STATIC + 6u64), theme_label, Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
     b.child(n, t)
@@ -625,6 +697,7 @@ func (app : &CdmUi) content_head_view(b : &mut ViewBuilder, parent : NodeId, ord
     var opts = vector<string_view>()
     opts.push("All"); opts.push("Active"); opts.push("Completed"); opts.push("Failed"); opts.push("Paused")
     var seg = segmented_control(b, key_of("cdm_head_filter", 176u64), SegmentedControlProps.make(opts.as_span(), app.filter as u32, CommandId.make(CMD_FILTER_BASE), false, "cdm_head_filter"))
+    cdm_pad_segment(b, key_of("cdm_head_filter", 176u64), opts.size(), ControlSize.Sm)
     b.child(head, seg)
     var sopts = vector<string_view>()
     sopts.push("Newest"); sopts.push("State"); sopts.push("Progress")
@@ -632,10 +705,11 @@ func (app : &CdmUi) content_head_view(b : &mut ViewBuilder, parent : NodeId, ord
         // Narrow: one compact button that cycles the sort mode, and the bulk
         // Clear finished action moves to the queue footer.
         var sort_label = sopts.at(app.sort_mode as size_t)
-        var sort_btn = button(b, key_of("cdm_head_sort_compact", 177u64), ButtonProps.make(sort_label, CommandId.make(CMD_SORT_CYCLE), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_head_sort"))
+        var sort_btn = cdm_button(b, key_of("cdm_head_sort_compact", 177u64), ButtonProps.make(sort_label, CommandId.make(CMD_SORT_CYCLE), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_head_sort"))
         b.child(head, sort_btn)
     } else {
         var sseg = segmented_control(b, key_of("cdm_head_sort", 177u64), SegmentedControlProps.make(sopts.as_span(), app.sort_mode as u32, CommandId.make(CMD_SORT_BASE), false, "cdm_head_sort"))
+        cdm_pad_segment(b, key_of("cdm_head_sort", 177u64), sopts.size(), ControlSize.Sm)
         b.child(head, sseg)
         var _clear = app.icon_action(b, head, key_of("cdm_head_clear", KEY_NS_STATIC + 23u64), CommandId.make(CMD_CLEAR_FINISHED), string_view::make("trash"), string_view::make("Clear finished"), string_view::make("cdm_clear_finished"), 28.0f)
     }
@@ -933,7 +1007,21 @@ func (app : &CdmUi) empty_queue_view(b : &mut ViewBuilder, parent : NodeId) {
     // the block is centered by a full-width row's main-axis justify instead.
     var center_row = b.row(key_of("cdm_empty_center", 203u64), Style.new().width(Dim.Fill()).justify(Justify.Center).align_items(Align.Center))
     b.child(card, center_row)
-    var block = b.column(key_of("cdm_empty_block", 204u64), Style.new().gap(Space.SM))
+    // A definite (bounded) width is what makes wrapping honest: with an
+    // intrinsic-width block the body text is measured at exactly its own width
+    // and a sub-pixel rounding difference at a fractional device scale makes
+    // the rasterizer wrap it into a second line the layout never reserved
+    // space for -- the button then paints over that line. A real pixel width
+    // gives the text slack and every wrapped line is measured. (A Fill width
+    // with max_width does not work: Fill is arranged at the parent's full
+    // width and the max clamp only applies to intrinsic sizing.)
+    var vw = b.frame_data.viewport.size.width
+    var side_w = UI_SIDEBAR_WIDTH
+    if(vw < 900.0f) { side_w = 56.0f }
+    var block_w = vw - side_w - 1.0f - 32.0f - 40.0f
+    if(block_w > 420.0f) { block_w = 420.0f }
+    if(block_w < 120.0f) { block_w = 120.0f }
+    var block = b.column(key_of("cdm_empty_block", 204u64), Style.new().width(Dim.Px(block_w)).gap(Space.SM))
     b.child(center_row, block)
     var tile = b.row(key_of("cdm_empty_tile", 197u64), Style.new().width(Dim.Px(48.0f)).height(Dim.Px(48.0f)).align_items(Align.Center).justify(Justify.Center).background(ColorToken.Selection).radius(Radius.MD))
     b.child(block, tile)
@@ -954,14 +1042,37 @@ func (app : &CdmUi) empty_queue_view(b : &mut ViewBuilder, parent : NodeId) {
         title_s.append_view(" downloads")
         body_s = string::make("Nothing matches this filter right now.")
     }
-    var title = b.text(key_of("cdm_empty_title", 199u64), title_s.to_view(), Style.new().max_width(420.0f).text(TextRole.H4).foreground(ColorToken.OnSurface).wrap(WrapMode.Wrap).max_lines(2u16).text_overflow(TextOverflow.Ellipsis))
+    var title = b.text(key_of("cdm_empty_title", 199u64), title_s.to_view(), Style.new().width(Dim.Fill()).text(TextRole.H4).foreground(ColorToken.OnSurface).wrap(WrapMode.Wrap).max_lines(2u16).text_overflow(TextOverflow.Ellipsis))
     b.child(block, title)
-    var body = b.text(key_of("cdm_empty_body", 200u64), body_s.to_view(), Style.new().max_width(420.0f).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).wrap(WrapMode.Wrap).max_lines(2u16).text_overflow(TextOverflow.Ellipsis))
+    var body = b.text(key_of("cdm_empty_body", 200u64), body_s.to_view(), Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).wrap(WrapMode.Wrap).max_lines(2u16).text_overflow(TextOverflow.Ellipsis))
     b.child(block, body)
-    var add = button(b, key_of("cdm_empty_add", 201u64), ButtonProps.make("Add download", CommandId.make(CMD_ADD_OPEN), ButtonVariant.Primary, ControlSize.Sm, 0u32, false, false, "cdm_empty_add"))
+    var add = cdm_button(b, key_of("cdm_empty_add", 201u64), ButtonProps.make("Add download", CommandId.make(CMD_ADD_OPEN), ButtonVariant.Primary, ControlSize.Sm, 0u32, false, false, "cdm_empty_add"))
     b.child(block, add)
     var hint = b.text(key_of("cdm_empty_hint", 202u64), "HTTP · HTTPS · FTP · YouTube", Style.new().text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).max_lines(1u16))
     b.child(block, hint)
+}
+
+// Height available to the queue scroll: the window minus the header, content
+// head, status bar, table head, footer and the card's padding/border. Used only
+// to size the windowed row range (overscan absorbs any error).
+func queue_viewport_h(b : &ViewBuilder) : float {
+    var vh = b.frame_data.viewport.size.height
+    var h = vh - UI_HEADER_HEIGHT - UI_CONTENT_HEAD_HEIGHT - UI_STATUS_HEIGHT - UI_TABLE_HEAD_HEIGHT - 36.0f - 12.0f - 2.0f
+    if(h < 40.0f) { h = 40.0f }
+    return h
+}
+
+// Rows are a fixed height (row + separator), so the visible window is pure
+// arithmetic. Playlist cards are variable height, so their presence disables
+// windowing for that frame rather than desynchronising the scroll extent.
+func queue_can_window(live : &vector<DownloadItem>, order : &vector<u32>) : bool {
+    var i : size_t = 0u
+    while(i < order.size()) {
+        var it = live.get_ptr(order.at(i) as size_t)
+        if(unsafe(it.card_type) == ITEM_TYPE_PLAYLIST) { return false }
+        i = i + 1u
+    }
+    return true
 }
 
 func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : NodeId, live : &vector<DownloadItem>, order : &vector<u32>) {
@@ -971,7 +1082,11 @@ func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : Nod
     }
     var wrap = b.column(key_of("cdm_queue_wrap", 179u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).padding(Insets{left:16.0f,top:0.0f,right:16.0f,bottom:12.0f}))
     b.child(parent, wrap)
-    var card = b.column(key_of("cdm_queue_card", 180u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).background(ColorToken.SurfaceRaised).border(Border{width:1.0f,color:ColorToken.Border}).radius(Radius.MD).clip(true).shadow(Elevation.Low))
+    // No elevation on this card: it covers the whole queue surface and its
+    // shadow was re-rasterized on every scroll frame -- measured at 2x it was
+    // ~85% of the frame's paint time (paint fell from ~0.6-1.0 s to
+    // ~65-150 ms without it). The 1 px border separates it from the page.
+    var card = b.column(key_of("cdm_queue_card", 180u64), Style.new().width(Dim.Fill()).height(Dim.Fill()).background(ColorToken.SurfaceRaised).border(Border{width:1.0f,color:ColorToken.Border}).radius(Radius.MD).clip(true))
     b.test_id(card, "cdm_queue_card")
     b.child(wrap, card)
 
@@ -990,11 +1105,30 @@ func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : Nod
     micro_label(b, cols, key_of("cdm_th_actions", 188u64), "", Dim.Px(m.actions))
 
     var scroll = b.scroll(key_of("cdm_queue_scroll", 108u64), Style.new().width(Dim.Fill()).height(Dim.Fill()), Axis.Vertical)
+    b.test_id(scroll, "cdm_queue_scroll")
     b.child(card, scroll)
     var list = b.column(key_of("cdm_queue_list", 109u64), Style.new().width(Dim.Fill()))
     b.child(scroll, list)
-    var i : size_t = 0u
-    while(i < order.size()) {
+    var row_h = UI_QUEUE_ROW_HEIGHT + 1.0f
+    var first : size_t = 0u
+    var last : size_t = order.size()
+    if(order.size() > 12u && queue_can_window(live, order)) {
+        var off = app.queue_offset
+        if(off < 0.0f) { off = 0.0f }
+        var f = (off / row_h) as u32
+        if(f > 2u32) { f = f - 2u32 } else { f = 0u32 }
+        var l = ((off + queue_viewport_h(b)) / row_h) as u32 + 3u32
+        if(l > order.size() as u32) { l = order.size() as u32 }
+        if(f > l) { f = l }
+        first = f as size_t
+        last = l as size_t
+    }
+    if(first > 0u) {
+        var top = b.row(key_of("cdm_queue_window_top", 205u64), Style.new().width(Dim.Fill()).height(Dim.Px((first as float) * row_h)))
+        b.child(list, top)
+    }
+    var i : size_t = first
+    while(i < last) {
         var idx = order.at(i)
         var it = live.get_ptr(idx as size_t)
         var slot = unsafe { app.slot_for(&it.id) }
@@ -1007,6 +1141,10 @@ func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : Nod
             b.child(list, sep)
         }
         i = i + 1u
+    }
+    if(last < order.size()) {
+        var bottom = b.row(key_of("cdm_queue_window_bottom", 206u64), Style.new().width(Dim.Fill()).height(Dim.Px(((order.size() - last) as float) * row_h)))
+        b.child(list, bottom)
     }
 
     // Footer summary.
@@ -1032,7 +1170,7 @@ func (app : &CdmUi) queue_view(b : &mut ViewBuilder, root : NodeId, parent : Nod
     fsum.append_view(" completed")
     var ft = b.text(key_of("cdm_queue_foot_text", 190u64), fsum.to_view(), ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted)))
     b.child(foot, ft)
-    var show_all = button(b, key_of("cdm_queue_show_all", 191u64), ButtonProps.make("Show all", CommandId.make(CMD_RESET_FILTERS), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_queue_show_all"))
+    var show_all = cdm_button(b, key_of("cdm_queue_show_all", 191u64), ButtonProps.make("Show all", CommandId.make(CMD_RESET_FILTERS), ButtonVariant.Ghost, ControlSize.Sm, 0u32, false, false, "cdm_queue_show_all"))
     b.child(foot, show_all)
     // Narrow windows move the bulk Clear finished action here: the content head
     // has no room for it next to the compact sort control.
@@ -1118,6 +1256,7 @@ func (app : &CdmUi) field_node(b : &mut ViewBuilder, parent : NodeId, k : Key, l
 
 func (app : &CdmUi) field_view(b : &mut ViewBuilder, parent : NodeId, k : Key, label : string_view, value : string_view, hint : string_view, test_id : string_view) {
     var _ = app.field_node(b, parent, k, label, value, hint, test_id)
+    cdm_pad_field(b, k, ControlSize.Sm)
 }
 
 // Field plus a native "Browse…" button. Only used on Linux: the GTK chooser is
@@ -1132,7 +1271,7 @@ func (app : &CdmUi) field_browse_view(b : &mut ViewBuilder, parent : NodeId, k :
     var browse_tid = string()
     browse_tid.append_view(&test_id)
     browse_tid.append_view("_browse")
-    var btn = button(b, key_of("cdm_browse_btn", (k.id() << 1u64) | 2u64), ButtonProps.make("Browse…", CommandId.make(browse_cmd), ButtonVariant.Secondary, ControlSize.Md, 0u32, false, false, browse_tid.to_view()))
+    var btn = cdm_button(b, key_of("cdm_browse_btn", (k.id() << 1u64) | 2u64), ButtonProps.make("Browse…", CommandId.make(browse_cmd), ButtonVariant.Secondary, ControlSize.Sm, 0u32, false, false, browse_tid.to_view()))
     b.child(row, btn)
 }
 
@@ -1196,12 +1335,12 @@ func cdm_dialog(b : &mut ViewBuilder, key : Key, title : string_view, descriptio
         b.test_id(hint, "cdm_dlg_scroll_hint")
     }
 
-    var actions_row = b.row(key_of("cdm_dlg_actions", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(36.0f)).gap(Space.SM).align_items(Align.Center).justify(Justify.End))
+    var actions_row = b.row(key_of("cdm_dlg_actions", key.id()), Style.new().width(Dim.Fill()).height(Dim.Px(32.0f)).gap(Space.SM).align_items(Align.Center).justify(Justify.End))
     b.child(panel, actions_row)
     var i : size_t = 0u
     while(i < actions.size()) {
         var a = actions[i]
-        var ab = button(b, key_of("cdm_dlg_action", (key.id() << 8u64) | (i as u64)), ButtonProps.make(a.label, a.command, a.variant, ControlSize.Md, 0u32, false, a.disabled, a.test_id))
+        var ab = cdm_button(b, key_of("cdm_dlg_action", (key.id() << 8u64) | (i as u64)), ButtonProps.make(a.label, a.command, a.variant, ControlSize.Sm, 0u32, false, a.disabled, a.test_id))
         b.child(actions_row, ab)
         i = i + 1u
     }
@@ -1284,6 +1423,7 @@ func (app : &CdmUi) segment_row(b : &mut ViewBuilder, parent : NodeId, key : Key
     var t = b.text(key_of("cdm_seg_label", key.id()), label, ellipsis(Style.new().width(Dim.Fill()).text(TextRole.Body).foreground(ColorToken.OnSurface)))
     b.child(row, t)
     var seg = segmented_control(b, key_of("cdm_seg", key.id()), SegmentedControlProps.make(opts, selected, CommandId.make(base), false, tid))
+    cdm_pad_segment(b, key_of("cdm_seg", key.id()), opts.size(), ControlSize.Sm)
     b.child(row, seg)
 }
 
@@ -1295,6 +1435,7 @@ func (app : &CdmUi) category_row(b : &mut ViewBuilder, parent : NodeId, id : u64
     var lbl = b.text(key_of("cdm_cat_label", id), "Category", Style.new().width(Dim.Px(72.0f)).text(TextRole.Body).foreground(ColorToken.OnSurface).max_lines(1u16))
     b.child(row, lbl)
     var seg = segmented_control(b, key_of("cdm_cat_seg", id), SegmentedControlProps.make(opts.as_span(), selected as u32, CommandId.make(base), false, tid))
+    cdm_pad_segment(b, key_of("cdm_cat_seg", id), opts.size(), ControlSize.Sm)
     b.child(row, seg)
 }
 
@@ -1575,9 +1716,9 @@ func (app : &CdmUi) settings_backup(b : &mut ViewBuilder, col : NodeId) {
     var row = b.wrap(key_of("cdm_settings_backup_row", 343u64), Style.new().width(Dim.Fill()).gap(Space.SM).align_items(Align.Center))
     b.child(sec, row)
     comptime if(def.linux) {
-        var eb = button(b, key_of("cdm_settings_export", 344u64), ButtonProps.make("Export…", CommandId.make(CMD_SETTINGS_EXPORT), ButtonVariant.Secondary, ControlSize.Md, 0u32, false, false, "cdm_settings_export"))
+        var eb = cdm_button(b, key_of("cdm_settings_export", 344u64), ButtonProps.make("Export…", CommandId.make(CMD_SETTINGS_EXPORT), ButtonVariant.Secondary, ControlSize.Sm, 0u32, false, false, "cdm_settings_export"))
         b.child(row, eb)
-        var ib = button(b, key_of("cdm_settings_import", 345u64), ButtonProps.make("Import…", CommandId.make(CMD_SETTINGS_IMPORT), ButtonVariant.Secondary, ControlSize.Md, 0u32, false, false, "cdm_settings_import"))
+        var ib = cdm_button(b, key_of("cdm_settings_import", 345u64), ButtonProps.make("Import…", CommandId.make(CMD_SETTINGS_IMPORT), ButtonVariant.Secondary, ControlSize.Sm, 0u32, false, false, "cdm_settings_import"))
         b.child(row, ib)
     } else {
         var unavailable = b.text(key_of("cdm_settings_backup_unavailable", 346u64), "Export/import is available in the Linux build.", Style.new().width(Dim.Fill()).text(TextRole.Caption).foreground(ColorToken.OnSurfaceMuted).wrap(WrapMode.Wrap))
@@ -1665,17 +1806,10 @@ func (app : &CdmUi) build_view(frame : &FrameInfo, b : &mut ViewBuilder) : NodeI
     var col = b.column(key_of("cdm_root", 127u64), Style.new().width(Dim.Fill()).height(Dim.Fill()))
     b.child(root, col)
     app.header_view(b, col)
-    // While work is active a fresh snapshot per frame keeps progress live
-    // (spinner animation redraws without update events). When idle, reuse the
-    // snapshot taken by the ~1 s poll instead of deep-copying every item on
-    // every redraw.
-    if(app.any_active()) {
-        var live = vector<DownloadItem>()
-        unsafe { snapshot_into(&mut *app.dm, &mut live) }
-        app.body_view(b, root, col, &live)
-    } else {
-        app.body_view(b, root, col, &app.items)
-    }
+    // Draw from the polled snapshot. `update` polls at 4 Hz while work is
+    // active (the spinner keeps frames coming) and at 1 Hz when idle, so the
+    // view never deep-copies the whole queue per redraw.
+    app.body_view(b, root, col, &app.items)
     if(app.add_open) { app.add_dialog_view(b, root) }
     if(app.edit_open) { app.edit_dialog_view(b, root) }
     if(app.change_open) { app.change_url_dialog_view(b, root) }

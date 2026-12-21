@@ -193,7 +193,7 @@ const YT_POLL_MS : u32 = 250u32
 
 // Kit dimensions with no public token of their own. Named once here instead of
 // repeating literals in the view tree.
-const UI_HEADER_HEIGHT : float = 52.0f
+const UI_HEADER_HEIGHT : float = 48.0f
 const UI_DIALOG_WIDTH_ADD : float = 540.0f
 const UI_DIALOG_WIDTH_SETTINGS : float = 560.0f
 // Half-width of a two-up field row: (dialog width - panel padding - gap) / 2.
@@ -205,10 +205,10 @@ const UI_PROGRESS_HEIGHT : float = 8.0f
 // Main-window metrics (variant A "Ledger"). Fixed column widths are shared by
 // the table header and every queue row so the labels line up over the data.
 const UI_SIDEBAR_WIDTH : float = 216.0f
-const UI_CONTENT_HEAD_HEIGHT : float = 48.0f
-const UI_TABLE_HEAD_HEIGHT : float = 30.0f
-const UI_QUEUE_ROW_HEIGHT : float = 68.0f
-const UI_STATUS_HEIGHT : float = 30.0f
+const UI_CONTENT_HEAD_HEIGHT : float = 44.0f
+const UI_TABLE_HEAD_HEIGHT : float = 28.0f
+const UI_QUEUE_ROW_HEIGHT : float = 56.0f
+const UI_STATUS_HEIGHT : float = 26.0f
 const UI_COL_STATUS : float = 104.0f
 const UI_COL_SIZE : float = 112.0f
 const UI_COL_SPEED : float = 118.0f
@@ -396,6 +396,10 @@ public struct CdmUi {
     var last_poll_ms : double
     var last_yt_poll_ms : double
     var last_tools_poll_ms : double
+    // Last known vertical scroll offset of the queue list. Updated from the
+    // context in `update`; `view` cannot read layout state, and the queue uses
+    // it to build only the visible rows.
+    var queue_offset : float
 
     // Add-download dialog.
     var add_open : bool
@@ -610,6 +614,7 @@ public struct CdmUi {
             slot_ids : vector<string>(), slot_of : ordered_map<string, u32>(), next_slot : 0u32,
             filter : 0u8, category_filter : -1, search : string(), sort_mode : 0u8,
             last_poll_ms : 0.0, last_yt_poll_ms : 0.0, last_tools_poll_ms : 0.0,
+            queue_offset : 0.0f,
             add_open : false, add_url : string(), add_dir : string(), add_filename : string(),
             add_priority : string(), add_segments : string(), add_speed : string(),
             add_category : 0u8, add_error : string(),
@@ -686,6 +691,16 @@ public struct CdmUi {
     public func poll(&mut self) {
         unsafe { snapshot_into(&mut *self.dm, &mut self.items) }
         self.assign_slots()
+    }
+
+    // Keep the queue's scroll offset in the model so the view can window its
+    // rows. Reading it is cheap and happens on every event; the value is one
+    // frame old at worst, which overscan hides.
+    func sync_queue_scroll(&mut self, ctx : &mut UiCtx) {
+        var p = ctx.scroll_offset(key_of("cdm_queue_scroll", 108u64))
+        var y = p.y
+        if(y < 0.0f) { y = 0.0f }
+        self.queue_offset = y
     }
 
     // Give every item in the snapshot a permanent slot. Called from `poll`
@@ -1929,6 +1944,7 @@ public impl Application for CdmUi {
     }
 
     public func update(&mut self, ev : &UiEvent, ctx : &mut UiCtx) : Result<Unit,UiError> {
+        self.sync_queue_scroll(ctx)
         if(ev.kind == EventKind.Focus) { self.on_focus(ev.key, ctx) }
         if(ev.kind == EventKind.TextInput || ev.kind == EventKind.KeyDown) {
             self.sync_search(ctx)
@@ -1959,7 +1975,13 @@ public impl Application for CdmUi {
             // Re-requesting a view on every poll kept the frame loop alive
             // forever on slow builds (a frame taking >1 s makes the next poll
             // fire immediately, which requests another frame, ...).
-            if(self.last_poll_ms <= 0.0 || now - self.last_poll_ms >= 1000.0) {
+            // While something is downloading the spinner keeps frames coming,
+            // so polling at 4 Hz keeps progress live without deep-copying the
+            // whole queue on every one of those frames (the old path did a
+            // snapshot per redraw, which dominated scroll jank on big queues).
+            var poll_interval : double = 1000.0
+            if(self.any_active()) { poll_interval = 250.0 }
+            if(self.last_poll_ms <= 0.0 || now - self.last_poll_ms >= poll_interval) {
                 var before = self.queue_signature(&self.items)
                 self.poll()
                 self.last_poll_ms = now

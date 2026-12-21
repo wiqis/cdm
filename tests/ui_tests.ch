@@ -1868,3 +1868,69 @@ public func CDM_UI_dialogs_scroll_at_800x600(env : &mut TestEnv) {
     h.close()
     ui_rm(dir.to_view())
 }
+
+// Empty state: the copy block must have a bounded width with slack, and a
+// wrapped body must be measured with all its lines so the Add button starts
+// below it. Regression for an intrinsic-width block: at a fractional device
+// scale the text wrapped during rasterization while layout reserved one line,
+// and the button painted over the second line.
+@test
+public func CDM_UI_empty_state_body_has_slack_and_no_overlap(env : &mut TestEnv) {
+    var dir = ui_begin(string_view::make("empty_overlap"))
+    var dm = cdm::DownloadManager()
+    dm.max_concurrent = 0
+    dm.download_dir = dir.copy()
+    var settings = cdm::CdmSettings()
+    settings.download_dir = dir.copy()
+    var app = UiTestApp { inner : cdm::CdmUi.make(&raw mut dm, settings) }
+    var o = ui_options()
+    o.width = 1280
+    o.height = 800
+    var h_r = make_harness(&mut app, o)
+    if(h_r is Result.Err) { env.error("harness could not start"); ui_rm(dir.to_view()); return }
+    var Ok(h) = h_r else unsafe { unreachable }
+    ui_step(&mut h, 1u32)
+
+    var body_n = h.find_name(string_view::make("Add a download or drop a link to get started."))
+    var add_n = h.find_test_id(string_view::make("cdm_empty_add"))
+    if(body_n is Option.None || add_n is Option.None) { env.error("empty state nodes missing") }
+    else {
+        var Some(bn) = body_n else unsafe { unreachable }
+        var Some(an) = add_n else unsafe { unreachable }
+        var bb = h.bounds(bn)
+        var ab = h.bounds(an)
+        if(bb is Option.None || ab is Option.None) { env.error("empty state bounds missing") }
+        else {
+            var Some(br) = bb else unsafe { unreachable }
+            var Some(ar) = ab else unsafe { unreachable }
+            // Intrinsic sizing made the body exactly as wide as its text, leaving
+            // zero slack for device-scale rounding.
+            if(br.w < 300.0f) { env.error("empty body has no width slack") }
+            if(ar.y < br.y + br.h) { env.error("Add download overlaps the empty body") }
+        }
+    }
+
+    // Narrow: the longer category copy wraps, and the measured height must
+    // cover both lines.
+    h.set_size(320.0f, 400.0f)
+    h.app_mut().inner.category_filter = 1
+    ui_step(&mut h, 1u32)
+    var cat_body = h.find_name(string_view::make("Downloads in this category will appear here."))
+    var cat_add = h.find_test_id(string_view::make("cdm_empty_add"))
+    if(cat_body is Option.None || cat_add is Option.None) { env.error("narrow empty state nodes missing") }
+    else {
+        var Some(cbn) = cat_body else unsafe { unreachable }
+        var Some(can) = cat_add else unsafe { unreachable }
+        var cbb = h.bounds(cbn)
+        var cab = h.bounds(can)
+        if(cbb is Option.None || cab is Option.None) { env.error("narrow empty state bounds missing") }
+        else {
+            var Some(cbr) = cbb else unsafe { unreachable }
+            var Some(car) = cab else unsafe { unreachable }
+            if(cbr.h < 30.0f) { env.error("wrapped body was measured as one line") }
+            if(car.y < cbr.y + cbr.h) { env.error("Add download overlaps the wrapped body") }
+        }
+    }
+    h.close()
+    ui_rm(dir.to_view())
+}
