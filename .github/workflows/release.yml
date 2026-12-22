@@ -1,0 +1,148 @@
+name: Release
+
+# Builds every platform and attaches the binaries straight to a GitHub
+# release. Nothing is stored in the Actions cache or as an artifact: the only
+# durable output is the release assets themselves.
+#
+# Trigger: push a tag (e.g. v0.1.0), or dispatch manually with a tag.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        type: string
+      chemical_release:
+        description: 'Chemical release providing the compiler'
+        required: false
+        type: string
+        default: 'v0.6.8'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CHEMICAL_RELEASE: ${{ github.event.inputs.chemical_release || 'v0.6.8' }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    # Windows and macOS are attempted but allowed to fail: the native UI host
+    # is only fully supported on Linux today.
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            runner: ubuntu-24.04
+            asset: linux-x64-tcc.zip
+            binary: bin/cdm
+            out: cdm-linux-x64
+            experimental: false
+          - name: macos-arm64
+            runner: macos-14
+            asset: macos-arm64-tcc.zip
+            binary: bin/cdm
+            out: cdm-macos-arm64
+            experimental: true
+          - name: windows-x64
+            runner: windows-2025
+            asset: windows-x64-tcc.zip
+            binary: bin/cdm.exe
+            out: cdm-windows-x64.exe
+            experimental: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "TAG=${{ github.event.inputs.tag }}" >> "$GITHUB_ENV"
+          else
+            echo "TAG=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install GTK and TLS development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libcairo2-dev libnotify-dev libssl-dev
+
+      - name: Download the Chemical compiler
+        shell: bash
+        run: |
+          curl -fL -o chemical.zip \
+            "https://github.com/chemicallang/chemical/releases/download/$CHEMICAL_RELEASE/${{ matrix.asset }}"
+          unzip -q chemical.zip -d chemical
+          find chemical -maxdepth 3 -type f \( -name chemical -o -name chemical.exe \) -exec chmod +x {} \;
+          COMPILER="$(find chemical -maxdepth 3 -type f \( -name chemical -o -name chemical.exe \) | head -1)"
+          echo "Using compiler: $COMPILER"
+          echo "CHEMICAL_COMPILER=$PWD/$COMPILER" >> "$GITHUB_ENV"
+
+      - name: Build ChemicalDM
+        shell: bash
+        run: ./run.sh --tcc --release --build
+
+      - name: Attach the binary to the release
+        # Runs even when the experimental platform build failed, so Linux
+        # always publishes and a missing optional binary is not an error.
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BIN=""
+          for f in "${{ matrix.binary }}" bin/cdm bin/cdm.exe; do
+            if [ -f "$f" ]; then BIN="$f"; break; fi
+          done
+          if [ -z "$BIN" ]; then
+            if [ "${{ matrix.experimental }}" = "true" ]; then
+              echo "::notice::No ${{ matrix.name }} binary was produced (allowed on this platform)"
+              exit 0
+            fi
+            echo "::error::Expected a ${{ matrix.name }} binary but none was produced"
+            exit 1
+          fi
+          cp "$BIN" "${{ matrix.out }}"
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "ChemicalDM $TAG" --notes "ChemicalDM $TAG"
+          fi
+          gh release upload "$TAG" "${{ matrix.out }}" -R "$GITHUB_REPOSITORY" --clobber
+          echo "Uploaded ${{ matrix.out }} to $TAG"
+
+  verify:
+    name: Check release assets
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify the published assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="$GITHUB_REF_NAME"
+          fi
+          echo "Checking assets of $TAG"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | sort > assets.txt
+          cat assets.txt
+          grep -qx "cdm-linux-x64" assets.txt || { echo "::error::cdm-linux-x64 is missing from the release"; exit 1; }
+          for a in cdm-macos-arm64 cdm-windows-x64.exe; do
+            if ! grep -qx "$a" assets.txt; then
+              echo "::notice::$a is not present (that platform build did not succeed)"
+            fi
+          done
+          echo "Release assets verified."

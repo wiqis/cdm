@@ -1,0 +1,73 @@
+name: CI
+
+# Builds the Linux target on every push/PR. No cache and no artifacts are used
+# (storage is limited); the Chemical compiler is a release download and the
+# built binary lives only for this run.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Chemical release that ships the compiler + language libs.
+  CHEMICAL_RELEASE: v0.6.8
+
+jobs:
+  build-linux:
+    name: Build Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install GTK and TLS development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libcairo2-dev libnotify-dev libssl-dev
+
+      - name: Download the Chemical compiler
+        run: |
+          curl -fL -o /tmp/chemical.zip \
+            "https://github.com/chemicallang/chemical/releases/download/$CHEMICAL_RELEASE/linux-x64-tcc.zip"
+          unzip -q /tmp/chemical.zip -d /tmp/chemical
+          find /tmp/chemical -maxdepth 3 -type f \( -name chemical -o -name chemical.exe \) -exec chmod +x {} \;
+
+      - name: Build ChemicalDM
+        env:
+          CHEMICAL_COMPILER: /tmp/chemical/chemical-tcc/chemical
+        run: ./run.sh --tcc --release --build
+
+      - name: Smoke test the native UI
+        run: ./bin/cdm --ui-headless
+
+  test-linux:
+    name: Test Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install GTK and TLS development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libcairo2-dev libnotify-dev libssl-dev python3 psmisc
+
+      - name: Download the Chemical compiler
+        run: |
+          curl -fL -o /tmp/chemical.zip \
+            "https://github.com/chemicallang/chemical/releases/download/$CHEMICAL_RELEASE/linux-x64-tcc.zip"
+          unzip -q /tmp/chemical.zip -d /tmp/chemical
+          find /tmp/chemical -maxdepth 3 -type f \( -name chemical -o -name chemical.exe \) -exec chmod +x {} \;
+
+      - name: Run the test suite
+        env:
+          CHEMICAL_COMPILER: /tmp/chemical/chemical-tcc/chemical
+        run: ./run.sh --test

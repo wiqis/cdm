@@ -67,17 +67,23 @@ if [ "$CLEAN" = true ]; then
     exit 0
 fi
 
-BUILD_DIR="$(find_compiler || true)"
-if [ -z "$BUILD_DIR" ]; then
-    echo "run.sh: compiler not found (set CHEMICAL_ROOT to the chemical checkout)" >&2
-    echo "        build the chemical compiler first: scripts/build.sh --tcc" >&2
-    exit 1
-fi
-
-if [ "$BACKEND" = "llvm" ]; then
-    COMPILER="$BUILD_DIR/Compiler"
+# An explicit compiler wins (CI downloads a Chemical release package and
+# points CHEMICAL_COMPILER at its binary). Otherwise discover a local build.
+if [ -n "${CHEMICAL_COMPILER:-}" ]; then
+    COMPILER="$CHEMICAL_COMPILER"
+    BUILD_DIR="$(dirname "$CHEMICAL_COMPILER")"
 else
-    COMPILER="$BUILD_DIR/TCCCompiler"
+    BUILD_DIR="$(find_compiler || true)"
+    if [ -z "$BUILD_DIR" ]; then
+        echo "run.sh: compiler not found (set CHEMICAL_ROOT to the chemical checkout)" >&2
+        echo "        build the chemical compiler first: scripts/build.sh --tcc" >&2
+        exit 1
+    fi
+    if [ "$BACKEND" = "llvm" ]; then
+        COMPILER="$BUILD_DIR/Compiler"
+    else
+        COMPILER="$BUILD_DIR/TCCCompiler"
+    fi
 fi
 if [ ! -x "$COMPILER" ]; then
     echo "run.sh: $COMPILER not found (build it with scripts/build.sh --$BACKEND)" >&2
