@@ -96,20 +96,6 @@ func gui_options(argc : int, argv : **char, title : string_view) : Options {
     options.min_width = 320
     options.min_height = 240
     unsafe {
-        var count = window::raw::window_monitor_count()
-        if(count > 0) {
-            var bounds = window::raw::window_monitor_bounds(0)
-            var scale = window::raw::window_monitor_scale(0)
-            if(scale < 1.0) { scale = 1.0 }
-            var logical_w = (bounds.width as double) / scale
-            var logical_h = (bounds.height as double) / scale
-            var fit_w = logical_w - 48.0
-            var fit_h = logical_h - 96.0
-            if(fit_w < 320.0) { fit_w = 320.0 }
-            if(fit_h < 240.0) { fit_h = 240.0 }
-            if(options.width as double > fit_w) { options.width = fit_w as int }
-            if(options.height as double > fit_h) { options.height = fit_h as int }
-        }
         // Explicit flags (tests, automation) win over the fitted default.
         var i = 1
         while(i < argc) {
@@ -125,6 +111,24 @@ func gui_options(argc : int, argv : **char, title : string_view) : Options {
                 options.height = int_arg_tail(arg, 12u)
             } else { }
             i = i + 1
+        }
+        // Monitor queries initialize GTK, which must not happen in headless
+        // mode (CI has no display).
+        if(!options.headless) {
+            var count = window::raw::window_monitor_count()
+            if(count > 0) {
+                var bounds = window::raw::window_monitor_bounds(0)
+                var scale = window::raw::window_monitor_scale(0)
+                if(scale < 1.0) { scale = 1.0 }
+                var logical_w = (bounds.width as double) / scale
+                var logical_h = (bounds.height as double) / scale
+                var fit_w = logical_w - 48.0
+                var fit_h = logical_h - 96.0
+                if(fit_w < 320.0) { fit_w = 320.0 }
+                if(fit_h < 240.0) { fit_h = 240.0 }
+                if(options.width as double > fit_w) { options.width = fit_w as int }
+                if(options.height as double > fit_h) { options.height = fit_h as int }
+            }
         }
     }
     return options
